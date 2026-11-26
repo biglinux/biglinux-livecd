@@ -452,7 +452,7 @@ def test_startbiglive_prepares_plasma_defaults_before_session() -> None:
     assert '"$HOME/.kdebiglinux/lastused"' in function
 
     plasma_branch = source.index(
-        'elif [[ "$display_manager" == "sddm" || "$display_manager" == "lxdm" ]]'
+        'elif [[ $plasma_display_manager == true || "$display_manager" == "lxdm" ]]'
     )
     prepare = source.index("_prepare_plasma_live_defaults", plasma_branch)
     session = source.index("exec startkde-biglinux", plasma_branch)

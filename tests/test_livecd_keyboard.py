@@ -110,7 +110,8 @@ def test_startbiglive_applies_saved_keyboard_layout(tmp_path: Path) -> None:
     result = run_bash(
         f"""
 _log() {{ :; }}
-display_manager=sddm
+display_manager=plasmalogin
+plasma_display_manager=true
 live_state_path() {{ printf '%s\\n' "$STATE_FILE"; }}
 setxkbmap() {{ printf 'setxkbmap:%s\\n' "$*" >>"$COMMAND_LOG"; }}
 sudo() {{ printf 'sudo:%s\\n' "$*" >>"$COMMAND_LOG"; }}
