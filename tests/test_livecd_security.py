@@ -54,7 +54,7 @@ printf 'installed=%s\n' "$(installed_kernel_arguments)"
     )
     assert result.returncode == 0, result.stderr
     # Hardware fixes chosen in the menu are kept; the GPU choices are not.
-    assert "installed=nvidia_drm.modeset=1 i915.enable_psr=0" in result.stdout
+    assert "installed=i915.enable_psr=0" in result.stdout
 
 
 def test_kernel_arguments_are_exact_allowlisted_and_sanitized(tmp_path: Path) -> None:
