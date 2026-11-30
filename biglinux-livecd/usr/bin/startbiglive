@@ -72,10 +72,10 @@ EOF
 }
 
 #-------------------------------------------------------------------------------
-# Anti-loop protection: prevent infinite SDDM restart loops
+# Anti-loop protection: prevent infinite display manager restart loops
 # Tracks how many times startbiglive has been invoked. If the session keeps
-# failing and SDDM's Relogin=true restarts it, we stop after a few attempts
-# to avoid burning CPU and confusing the user.
+# failing and the display manager's Relogin=true restarts it, we stop after a
+# few attempts to avoid burning CPU and confusing the user.
 #-------------------------------------------------------------------------------
 user_id=$(id -u)
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$user_id}
@@ -128,7 +128,7 @@ _check_loop_protection() {
 			echo "║  To access a terminal, press Ctrl+Alt+F2                     ║"
 			echo "╚══════════════════════════════════════════════════════════════╝"
 			echo ""
-			# Keep the process alive so SDDM doesn't restart it
+			# Keep the process alive so the display manager doesn't restart it
 			sleep infinity
 			exit 1
 		fi
@@ -349,12 +349,12 @@ _run_on_wizard_bus() {
 
 # Claims the setup wizard for this session, if it has not run yet.
 #
-# SDDM autologins with Relogin=true, so when the live session ends - a
-# compositor that crashed, a session the installer took down - it is started
-# again from the top, and the wizard came back with it: during an installation
-# it appears in front of Calamares and takes the keyboard, so what the user
-# types next goes into the wizard. Twice, that turned a working installation
-# into a failed one.
+# The display manager autologins with Relogin=true, so when the live session
+# ends - a compositor that crashed, a session the installer took down - it is
+# started again from the top, and the wizard came back with it: during an
+# installation it appears in front of Calamares and takes the keyboard, so
+# what the user types next goes into the wizard. Twice, that turned a working
+# installation into a failed one.
 #
 # The wizard belongs to the first session of a boot. The marker lives in the
 # live state directory, which is a tmpfs, so a real reboot offers it again.
@@ -554,8 +554,14 @@ display_manager_service=$(readlink -f /etc/systemd/system/display-manager.servic
 display_manager=${display_manager_service##*/}
 display_manager=${display_manager%.service}
 case $display_manager in
-sddm | gdm | lightdm | lxdm) ;;
+sddm | plasmalogin | gdm | lightdm | lxdm) ;;
 *) display_manager=unknown ;;
+esac
+# SDDM and Plasma Login start the live session alike: a Wayland session has no
+# compositor yet, and Relogin starts it again when it ends.
+case $display_manager in
+sddm | plasmalogin) plasma_display_manager=true ;;
+*) plasma_display_manager=false ;;
 esac
 # LightDM may omit this for X11 live sessions.
 session_type="${XDG_SESSION_TYPE:-x11}"
@@ -599,9 +605,9 @@ if [[ $session_type == x11 ]]; then
 fi
 
 #-------------------------------------------------------------------------------
-# SDDM: Disable screen lock and kwallet for live session
+# Plasma: Disable screen lock and kwallet for live session
 #-------------------------------------------------------------------------------
-if [[ $display_manager == sddm ]]; then
+if [[ $plasma_display_manager == true ]]; then
 	# Neither file need exist yet on a fresh live session, and sed cannot add a
 	# line to a section that is not there: appending the section whole works in
 	# both cases, and KConfig merges a repeated group header.
@@ -626,9 +632,9 @@ if [[ -e /livefs-pkgs.txt ]]; then
 	if ((boot_mode_status == 0)); then
 		if boot_command=$(live_boot_command_path "$boot_mode") && [[ -x $boot_command ]]; then
 			_log "Starting allowlisted live boot mode: $boot_mode"
-			# A Wayland session from SDDM has no compositor yet. boot-in-plasma
-			# starts Plasma's own; every other mode runs inside kwin_wayland.
-			if [[ $display_manager == sddm && $session_type == wayland && -z ${WAYLAND_DISPLAY:-} &&
+			# A Wayland session from SDDM or Plasma Login has no compositor yet.
+			# boot-in-plasma starts Plasma's own; every other mode runs inside kwin_wayland.
+			if [[ $plasma_display_manager == true && $session_type == wayland && -z ${WAYLAND_DISPLAY:-} &&
 				$boot_mode != boot-in-plasma ]]; then
 				_wait_for_gpu
 				_run_in_kwin "$boot_command" env
@@ -649,7 +655,7 @@ fi
 # Different launch methods depending on session type and display manager
 #-------------------------------------------------------------------------------
 if [[ "$session_type" == "x11" ]]; then
-	if [[ "$display_manager" == "sddm" ]]; then
+	if [[ $plasma_display_manager == true ]]; then
 		systemctl --user start plasma-kglobalaccel.service 2>/dev/null
 	fi
 	_log "Starting setup wizard on X11"
@@ -661,7 +667,7 @@ if [[ "$session_type" == "x11" ]]; then
 	fi
 else
 	# Wayland session: launch appropriate compositor with setup wizard
-	if [[ "$display_manager" == "sddm" ]]; then
+	if [[ $plasma_display_manager == true ]]; then
 		export DESKTOP_SESSION=KDE
 		export XDG_SESSION_DESKTOP=KDE
 		export QT_QPA_PLATFORMTHEME=kvantum
@@ -758,7 +764,7 @@ ResetOldOptions=true
 Use=true
 VariantList=$xkb_variant
 EOF
-		if [[ $display_manager == sddm ]]; then
+		if [[ $plasma_display_manager == true ]]; then
 			_configure_fcitx5_keyboard_profile "$xkb_layout" "$xkb_variant"
 		fi
 	else
@@ -925,7 +931,7 @@ elif [[ -e /usr/share/wayland-sessions/hyprland.desktop ]]; then
 	# Hyprland detected
 	exec Hyprland
 
-elif [[ "$display_manager" == "sddm" || "$display_manager" == "lxdm" ]]; then
+elif [[ $plasma_display_manager == true || "$display_manager" == "lxdm" ]]; then
 	# KDE Plasma
 	_prepare_plasma_live_defaults
 	_restore_accessibility_bus

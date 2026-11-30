@@ -120,7 +120,7 @@ Rectangle {
                 anchors.rightMargin: 10
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
-                text: root.tr("If you encrypt the disk, the password cannot have accents or the letter c-cedilla")
+                text: root.tr("Disk password: use only letters without accents, numbers and - _ .")
                 color: palette.windowText
                 font.weight: Font.DemiBold
             }

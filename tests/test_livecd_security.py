@@ -41,7 +41,8 @@ def test_live_gpu_choices_do_not_reach_the_installed_system(tmp_path: Path) -> N
     cmdline.write_text(
         "BOOT_IMAGE=/boot/vmlinuz rw quiet splash driver=nonfree "
         "modprobe.blacklist=nouveau,nova_core,nova_drm module_blacklist=nouveau "
-        "nvidia_drm.modeset=1 bdm.gpu=nvidia bignvidia=11 i915.enable_psr=0\n",
+        "nvidia_drm.modeset=1 nvidia-drm.modeset=1 nvidia-drm.modeset nvidia_drm.modeset "
+        "bdm.gpu=nvidia bignvidia=11 i915.enable_psr=0\n",
         encoding="utf-8",
     )
     result = run_bash(
@@ -54,7 +55,7 @@ printf 'installed=%s\n' "$(installed_kernel_arguments)"
     )
     assert result.returncode == 0, result.stderr
     # Hardware fixes chosen in the menu are kept; the GPU choices are not.
-    assert "installed=nvidia_drm.modeset=1 i915.enable_psr=0" in result.stdout
+    assert result.stdout.splitlines() == ["installed=i915.enable_psr=0"]
 
 
 def test_kernel_arguments_are_exact_allowlisted_and_sanitized(tmp_path: Path) -> None:
@@ -452,7 +453,7 @@ def test_startbiglive_prepares_plasma_defaults_before_session() -> None:
     assert '"$HOME/.kdebiglinux/lastused"' in function
 
     plasma_branch = source.index(
-        'elif [[ "$display_manager" == "sddm" || "$display_manager" == "lxdm" ]]'
+        'elif [[ $plasma_display_manager == true || "$display_manager" == "lxdm" ]]'
     )
     prepare = source.index("_prepare_plasma_live_defaults", plasma_branch)
     session = source.index("exec startkde-biglinux", plasma_branch)
