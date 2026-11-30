@@ -913,7 +913,7 @@ var byLanguage = {
         "Create your account and choose the name used by this computer on the network.": "Crie sua conta e escolha o nome usado por este computador na rede.",
         "Full name": "Nome completo",
         "Identity": "Identidade",
-        "Disk password: use only letters without accents, numbers and - _ .": "Senha do disco: use só letras sem acento, números e - _ .",
+        "Disk password: use only letters without accents, numbers and - _ .": "Senha do disco: use só letras sem acento e sem ç, números e - _ .",
         "Installation completed": "Instalação concluída",
         "Installation interrupted": "Instalação interrompida",
         "Installation requirements need attention": "Os requisitos de instalação precisam de atenção",
