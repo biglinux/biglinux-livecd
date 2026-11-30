@@ -173,17 +173,17 @@ def test_pacman_required_by_parses_wrapped_values(monkeypatch) -> None:
         "                  kde-servicemenus-officeconverter\n"
         "Optional For    : None\n"
         "\n"
-        "Name            : jamesdsp\n"
+        "Name            : mintstick\n"
         "Required By     : None\n"
     )
     monkeypatch.setattr(subprocesses.shutil, "which", lambda _name: "/usr/bin/pacman")
     monkeypatch.setattr(subprocesses, "get_command_output", lambda *_a, **_k: output)
-    assert subprocesses.pacman_required_by(["libreoffice-fresh", "jamesdsp"]) == {
+    assert subprocesses.pacman_required_by(["libreoffice-fresh", "mintstick"]) == {
         "libreoffice-fresh": [
             "libreoffice-fresh-pt-br",
             "kde-servicemenus-officeconverter",
         ],
-        "jamesdsp": [],
+        "mintstick": [],
     }
 
 

@@ -129,21 +129,6 @@ msgstr ""
 msgid "Settings"
 msgstr ""
 
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:154
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:170
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:201
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:214
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:328
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:349
-msgid "JamesDSP Audio"
-msgstr ""
-
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:156
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:171
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:204
-msgid "Enable audio improvements"
-msgstr ""
-
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:160
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:230
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:261

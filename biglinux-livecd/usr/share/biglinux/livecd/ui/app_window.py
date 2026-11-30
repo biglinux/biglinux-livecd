@@ -642,11 +642,7 @@ class AppWindow(Adw.ApplicationWindow):
         # Update config with extra options from the theme view
         theme_view = self.stack.get_child_by_name("theme")
         if isinstance(theme_view, ThemeView):
-            self.config.enable_jamesdsp = theme_view.is_jamesdsp_enabled()
             self.config.enable_enhanced_contrast = theme_view.is_contrast_enabled()
-
-            # Apply JamesDSP settings immediately when theme is selected
-            self.system_service.apply_jamesdsp_settings(self.config.enable_jamesdsp)
 
         self.system_service.finalize_setup(self.config)
         self._shutdown_background_services()
@@ -687,17 +683,12 @@ class AppWindow(Adw.ApplicationWindow):
             self.system_service.apply_simple_theme(theme)
             logger.info("Simple theme applied successfully")
 
-            # Get JamesDSP and contrast settings from the theme view
+            # Get the contrast setting from the theme view
             theme_view = self.stack.get_child_by_name("simple_theme")
             if isinstance(theme_view, ThemeView):
-                jamesdsp = theme_view.is_jamesdsp_enabled()
                 contrast = theme_view.is_contrast_enabled()
-                self.config.enable_jamesdsp = jamesdsp
                 self.config.enable_enhanced_contrast = contrast
-                logger.info(f"JamesDSP: {jamesdsp}, Enhanced Contrast: {contrast}")
-
-                # Apply JamesDSP settings immediately when theme is selected
-                self.system_service.apply_jamesdsp_settings(jamesdsp)
+                logger.info(f"Enhanced Contrast: {contrast}")
             else:
                 logger.warning("Could not get theme_view from stack")
 

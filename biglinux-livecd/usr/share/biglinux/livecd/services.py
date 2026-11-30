@@ -65,7 +65,6 @@ class SystemService:
         self.gnome_settings_state_file = "/tmp/big_gnome_settings"
         self.gnome_app_settings_state_file = "/tmp/big_gnome_app_settings"
         self.theme_state_file = "/tmp/big_desktop_theme"
-        self.jamesdsp_state_file = "/tmp/big_enable_jamesdsp"
         self.display_profile_state_file = "/tmp/big_improve_display"
         self._gnome_input_sources: str | None = None
 
@@ -400,7 +399,6 @@ class SystemService:
             /tmp/big_desktop_theme    -> /etc/big-default-config/theme
             /tmp/big_desktop_changed  -> /etc/big-default-config/desktop
             /tmp/big_gnome_layout     -> /etc/big-default-config/gnome-layout
-            /tmp/big_enable_jamesdsp  -> /etc/big-default-config/jamesdsp
             /tmp/big_improve_display  -> /etc/big-default-config/display-profile
             /tmp/big_gnome_settings   -> /etc/big-default-config/gnome-settings
                                          (also /etc/skel/.config/dconf/settings.gnome)
@@ -414,28 +412,8 @@ class SystemService:
         """
         logger.info("Finalizing setup...")
 
-        self._finalize_jamesdsp(config.enable_jamesdsp)
         self._finalize_display_profile(config.enable_enhanced_contrast)
         self._run_command(["killall", "kwin_wayland"])
-
-    def _finalize_jamesdsp(self, is_enabled: bool) -> None:
-        jamesdsp_conf = os.path.expanduser("~/.config/jamesdsp/application.conf")
-        replacement = (
-            "s|AutoStartEnabled=false|AutoStartEnabled=true|g"
-            if is_enabled
-            else "s|AutoStartEnabled=true|AutoStartEnabled=false|g"
-        )
-        service_action = "restart" if is_enabled else "stop"
-        if is_enabled:
-            self._write_live_state_file(self.jamesdsp_state_file, "enabled")
-        else:
-            self._remove_live_state_file(self.jamesdsp_state_file)
-        if os.path.exists(jamesdsp_conf):
-            self._run_command(["sed", "-i", replacement, jamesdsp_conf], as_root=False)
-            self._run_command(
-                ["systemctl", "--user", service_action, "jamesdsp-autostart.service"],
-                as_root=False,
-            )
 
     def _finalize_display_profile(self, is_enabled: bool) -> None:
         action = "enable" if is_enabled else "disable"
@@ -460,51 +438,6 @@ class SystemService:
         }
         return display_names.get(layout_name, layout_name)
 
-    def apply_jamesdsp_settings(self, enabled: bool):
-        """
-        Applies JamesDSP configuration immediately.
-        This is called when a theme is selected, based on the switch state.
-        """
-        home = os.path.expanduser("~")
-        jamesdsp_conf = os.path.join(home, ".config/jamesdsp/application.conf")
-
-        if enabled:
-            logger.info("Applying JamesDSP enabled settings...")
-            self._write_live_state_file(self.jamesdsp_state_file, "enabled")
-            if os.path.exists(jamesdsp_conf):
-                self._run_command(
-                    [
-                        "sed",
-                        "-i",
-                        "s|AutoStartEnabled=false|AutoStartEnabled=true|g",
-                        jamesdsp_conf,
-                    ],
-                    as_root=False,
-                )
-                # Restart the systemd service so JamesDSP actually starts
-                self._run_command(
-                    ["systemctl", "--user", "restart", "jamesdsp-autostart.service"],
-                    as_root=False,
-                )
-        else:
-            logger.info("Applying JamesDSP disabled settings...")
-            self._remove_live_state_file(self.jamesdsp_state_file)
-            if os.path.exists(jamesdsp_conf):
-                self._run_command(
-                    [
-                        "sed",
-                        "-i",
-                        "s|AutoStartEnabled=true|AutoStartEnabled=false|g",
-                        jamesdsp_conf,
-                    ],
-                    as_root=False,
-                )
-                # Stop the systemd service so JamesDSP actually stops
-                self._run_command(
-                    ["systemctl", "--user", "stop", "jamesdsp-autostart.service"],
-                    as_root=False,
-                )
-
     def apply_icc_profile_settings(self, enabled: bool):
         """
         Applies ICC profile configuration immediately.
@@ -524,10 +457,6 @@ class SystemService:
                 ["/usr/bin/icc_profile_apply", "disable"],
                 as_root=False,
             )
-
-    def check_jamesdsp_availability(self) -> bool:
-        """Checks if JamesDSP executable exists."""
-        return os.path.exists("/usr/bin/jamesdsp")
 
     def check_enhanced_contrast_availability(self) -> bool:
         """Checks for the AppleRGB ICC profile and if running on Wayland."""
@@ -564,20 +493,6 @@ class SystemService:
             f"Enhanced contrast availability: ICC={icc_profile_exists}, Wayland={wayland_running}, Result={icc_profile_exists and wayland_running}"
         )
         return icc_profile_exists and wayland_running
-
-    def get_total_memory_gb(self) -> float:
-        """Gets total system memory in Gigabytes from /proc/meminfo."""
-        try:
-            with open("/proc/meminfo", "r", encoding="utf-8") as f:
-                meminfo = f.read()
-            match = re.search(r"MemTotal:\s+(\d+)\s+kB", meminfo)
-            if match:
-                kb = int(match.group(1))
-                gb = kb / (1024 * 1024)
-                return gb
-        except (FileNotFoundError, ValueError, IndexError) as e:
-            logger.warning(f"Could not read or parse /proc/meminfo: {e}")
-        return 0.0  # Safe fallback
 
     def is_virtual_machine(self) -> bool:
         """Checks if the system is running inside a virtual machine using systemd-detect-virt."""

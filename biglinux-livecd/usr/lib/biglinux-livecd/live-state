@@ -15,7 +15,6 @@ live_state_path() {
 	gnome-layout) printf '%s\n' "$live_state_directory/big_gnome_layout" ;;
 	gnome-settings) printf '%s\n' "$live_state_directory/big_gnome_settings" ;;
 	desktop-theme) printf '%s\n' "$live_state_directory/big_desktop_theme" ;;
-	enable-jamesdsp) printf '%s\n' "$live_state_directory/big_enable_jamesdsp" ;;
 	improve-display) printf '%s\n' "$live_state_directory/big_improve_display" ;;
 	*) return 1 ;;
 	esac
@@ -31,7 +30,7 @@ require_live_state_directory() {
 write_live_state() {
 	local name=$1 content=$2 temporary_file target
 	case "$name" in
-	language | keyboard | desktop | gnome-layout | gnome-settings | desktop-theme | enable-jamesdsp | improve-display | wizard-offered) ;;
+	language | keyboard | desktop | gnome-layout | gnome-settings | desktop-theme | improve-display | wizard-offered) ;;
 	*)
 		printf 'biglinux-livecd: unsupported live state name: %s\n' "$name" >&2
 		return 1
@@ -71,11 +70,6 @@ install_live_state_defaults() {
 	sudo -n install -m 0644 -- "$theme_state" "$live_state_legacy_theme_path"
 	sudo -n install -m 0644 -- "$desktop_state" "$live_state_legacy_desktop_path"
 
-	if [[ -f $(live_state_path enable-jamesdsp) && ! -L $(live_state_path enable-jamesdsp) ]]; then
-		sudo -n install -m 0644 -- "$(live_state_path enable-jamesdsp)" "$live_state_default_config_directory/jamesdsp"
-	else
-		sudo -n rm -f -- "$live_state_default_config_directory/jamesdsp"
-	fi
 	if [[ -f $(live_state_path improve-display) && ! -L $(live_state_path improve-display) ]]; then
 		sudo -n install -m 0644 -- "$(live_state_path improve-display)" "$live_state_default_config_directory/display-profile"
 	else
