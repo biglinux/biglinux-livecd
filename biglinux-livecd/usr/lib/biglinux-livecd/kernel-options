@@ -79,7 +79,7 @@ sanitize_kernel_arguments() {
 		# boot only.
 		BOOT_IMAGE=* | initrd=* | misobasedir=* | misolabel=* | driver=* | rdinit=* | biglinux.bootcmd=* | sshenable | wayland | rw | ro | \
 			module_blacklist=* | modprobe.blacklist=* | bdm.gpu=* | bignvidia=* | nouveau.modeset=* | \
-			nvidia-drm.modeset=* | nvidia_drm.modeset=* | \
+			nvidia-drm.modeset | nvidia-drm.modeset=* | nvidia_drm.modeset | nvidia_drm.modeset=* | \
 			systemd.unit=* | checksum=* | copytoram=*)
 			continue
 			;;
