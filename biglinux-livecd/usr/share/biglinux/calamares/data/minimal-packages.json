@@ -28,7 +28,6 @@
     "gsmartcontrol",
     "gufw",
     "helvum",
-    "jamesdsp",
     "jre11-openjdk",
     "ksystemlog",
     "lutris",
@@ -52,6 +51,6 @@
     "system": ["cups", "gsmartcontrol", "gufw", "ufw", "manjaro-printer", "system-config-printer", "pamac-updates-menu", "pavucontrol-qt", "helvum", "tlpui"],
     "development": ["jre11-openjdk"],
     "recording": ["simplescreenrecorder", "skanpage"],
-    "other": ["brightness-controller-git", "jamesdsp", "mintstick", "webapps-skel", "web-installer-url-handler", "ksystemlog"]
+    "other": ["brightness-controller-git", "mintstick", "webapps-skel", "web-installer-url-handler", "ksystemlog"]
   }
 }

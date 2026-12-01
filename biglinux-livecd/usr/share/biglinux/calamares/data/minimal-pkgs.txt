@@ -23,7 +23,6 @@ gparted
 gsmartcontrol
 gufw
 helvum
-jamesdsp
 jre11-openjdk
 ksystemlog
 lutris

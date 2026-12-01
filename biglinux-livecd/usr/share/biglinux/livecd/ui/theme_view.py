@@ -20,9 +20,7 @@ logger = get_logger()
 
 @dataclass(frozen=True)
 class ThemeRuntimeState:
-    jamesdsp_available: bool
     contrast_available: bool
-    total_ram_gb: float
     is_virtual_machine: bool
 
     @classmethod
@@ -30,13 +28,11 @@ class ThemeRuntimeState:
         cls, system_service: SystemService, simplified_mode: bool
     ) -> "ThemeRuntimeState":
         return cls(
-            jamesdsp_available=system_service.check_jamesdsp_availability(),
             contrast_available=(
                 False
                 if simplified_mode
                 else system_service.check_enhanced_contrast_availability()
             ),
-            total_ram_gb=system_service.get_total_memory_gb(),
             is_virtual_machine=(
                 False if simplified_mode else system_service.is_virtual_machine()
             ),
@@ -65,12 +61,9 @@ class ThemeView(BaseItemView):
         simplified_mode: bool = False,
         **kwargs,
     ):
-        self.jamesdsp_switch: Gtk.Switch | None = None
         self.contrast_switch: Gtk.Switch | None = None
         self._system_service = system_service  # Store reference for ICC callbacks
         self.simplified_mode = simplified_mode
-
-        self.jamesdsp_available = runtime_state.jamesdsp_available
 
         # Contrast toggle disabled in simplified mode (GNOME/XFCE/Cinnamon)
         if simplified_mode:
@@ -82,7 +75,6 @@ class ThemeView(BaseItemView):
             self.contrast_available = runtime_state.contrast_available
             logger.info(f"Contrast available in full mode: {self.contrast_available}")
 
-        self.default_jamesdsp_state = runtime_state.total_ram_gb > 7.0
         self.default_contrast_state = not runtime_state.is_virtual_machine
 
         # Call the parent's __init__ which will build the UI
@@ -113,7 +105,7 @@ class ThemeView(BaseItemView):
             self.flow_box.set_valign(Gtk.Align.END)
 
         # --- Settings Section (Bottom) ---
-        if self.jamesdsp_available or self.contrast_available:
+        if self.contrast_available:
             self.settings_title_label = Gtk.Label(
                 label=_("Settings"), halign=Gtk.Align.CENTER
             )
@@ -131,13 +123,7 @@ class ThemeView(BaseItemView):
             )
             self.main_box.append(settings_box)
 
-            # Card for JamesDSP
-            if self.jamesdsp_available:
-                self._create_jamesdsp_card(settings_box)
-
-            # Card for Enhanced Contrast
-            if self.contrast_available:
-                self._create_contrast_card(settings_box)
+            self._create_contrast_card(settings_box)
 
         return root_widget
 
@@ -145,81 +131,13 @@ class ThemeView(BaseItemView):
         """Updates all translatable text in the theme view."""
         super()._retranslate_ui()  # Retranslate the main title from BaseItemView
 
-        if self.jamesdsp_available or self.contrast_available:
+        if self.contrast_available:
             if hasattr(self, "settings_title_label"):
                 self.settings_title_label.set_label(_("Settings"))
-
-        if self.jamesdsp_available:
-            if hasattr(self, "jamesdsp_title_label"):
-                self.jamesdsp_title_label.set_label(_("JamesDSP Audio"))
-            if hasattr(self, "jamesdsp_subtitle_label"):
-                self.jamesdsp_subtitle_label.set_label(_("Enable audio improvements"))
-
-        if self.contrast_available:
             if hasattr(self, "contrast_title_label"):
                 self.contrast_title_label.set_label(_("Image quality"))
             if hasattr(self, "contrast_subtitle_label"):
                 self.contrast_subtitle_label.set_label(_("Enable enhanced contrast"))
-
-    def _create_jamesdsp_card(self, parent_box):
-        audio_card = Gtk.Box(css_classes=["settings-card"])
-        audio_card.set_focusable(True)
-        audio_card.update_property(
-            [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
-            [
-                _("JamesDSP Audio"),
-                _("Enable audio improvements")
-                + " — "
-                + _("press Enter or Space to toggle"),
-            ],
-        )
-        try:
-            cursor = Gdk.Cursor.new_from_name("pointer", None)
-            audio_card.set_cursor(cursor)
-        except Exception:
-            pass
-        # Keyboard activation: Enter / Space toggles switch
-        card_key_ctl = Gtk.EventControllerKey.new()
-        card_key_ctl.connect("key-pressed", self._on_settings_card_key, None)
-        audio_card.add_controller(card_key_ctl)
-        parent_box.append(audio_card)
-
-        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=15)
-        audio_card.append(content)
-
-        icon = Gtk.Image.new_from_icon_name("multimedia-volume-control-symbolic")
-        icon.set_pixel_size(32)
-        icon.set_valign(Gtk.Align.CENTER)
-        content.append(icon)
-
-        text_vbox = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, hexpand=True, spacing=2
-        )
-        content.append(text_vbox)
-
-        self.jamesdsp_title_label = Gtk.Label(
-            label=_("JamesDSP Audio"), xalign=0, css_classes=["title-4"]
-        )
-        self.jamesdsp_subtitle_label = Gtk.Label(
-            label=_("Enable audio improvements"), xalign=0
-        )
-        text_vbox.append(self.jamesdsp_title_label)
-        text_vbox.append(self.jamesdsp_subtitle_label)
-
-        self.jamesdsp_switch = Gtk.Switch(
-            valign=Gtk.Align.CENTER, active=self.default_jamesdsp_state
-        )
-        self.jamesdsp_switch.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            [_("JamesDSP Audio")],
-        )
-        content.append(self.jamesdsp_switch)
-
-        controller = Gtk.GestureClick.new()
-        controller.connect(
-            "released", self._on_settings_card_clicked, self.jamesdsp_switch
-        )
-        audio_card.add_controller(controller)
 
     def _create_contrast_card(self, parent_box):
         contrast_card = Gtk.Box(css_classes=["settings-card"])
@@ -324,8 +242,6 @@ class ThemeView(BaseItemView):
 
     def _label_for_switch(self, switch):
         """Return the label text for a given switch."""
-        if switch is self.jamesdsp_switch:
-            return _("JamesDSP Audio")
         if switch is self.contrast_switch:
             return _("Image quality")
         return ""
@@ -333,7 +249,7 @@ class ThemeView(BaseItemView):
     # --- Implementation of BaseItemView abstract methods ---
 
     def _select_first_and_announce(self):
-        """Override to include JamesDSP state in announcement."""
+        """Override to include the enhanced contrast state in announcement."""
         first_child = self.flow_box.get_first_child()
         if first_child:
             self.flow_box.select_child(first_child)
@@ -341,12 +257,6 @@ class ThemeView(BaseItemView):
         self._suppress_speak = False
         if is_accessibility_enabled():
             text = self.get_title() or ""
-            # Include JamesDSP state
-            if self.jamesdsp_available and self.jamesdsp_switch:
-                state = (
-                    _("enabled") if self.jamesdsp_switch.get_active() else _("disabled")
-                )
-                text += f". {_('JamesDSP Audio')}, {state}"
             if self.contrast_available and self.contrast_switch:
                 state = (
                     _("enabled") if self.contrast_switch.get_active() else _("disabled")
@@ -453,11 +363,6 @@ class ThemeView(BaseItemView):
         box.append(label)
 
         return box
-
-    def is_jamesdsp_enabled(self) -> bool:
-        if self.jamesdsp_switch:
-            return self.jamesdsp_switch.get_active()
-        return False
 
     def is_contrast_enabled(self) -> bool:
         if self.contrast_switch:

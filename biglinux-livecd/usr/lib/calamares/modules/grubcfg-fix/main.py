@@ -30,7 +30,7 @@
 # 1. GRUB configuration (BigLinux theme, kernel parameters, cleanup)
 # 2. SDDM last session (Plasma on Wayland)
 # 3. Fstab optimization (btrfs compression levels)
-# 4. Live session config migration (theme, desktop, JamesDSP, display profile)
+# 4. Live session config migration (theme, desktop, display profile)
 #
 
 import os
@@ -49,7 +49,7 @@ def run() -> tuple[str, str] | None:
        - GRUB configuration (theme, parameters)
        - SDDM last session (Plasma on Wayland)
        - Fstab optimization (btrfs compression)
-       - Live session config migration (theme, desktop, JamesDSP, display)
+       - Live session config migration (theme, desktop, display)
     """
     requested_root = libcalamares.globalstorage.value("rootMountPoint")
 

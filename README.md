@@ -51,7 +51,6 @@ each one. A missing file means "not selected": `copy_live_config` skips it.
 | `/tmp/big_desktop_changed` | `desktop` | Desktop layout preset |
 | `/tmp/big_gnome_layout` | `gnome-layout` | GNOME layout preset |
 | `/tmp/big_gnome_settings` | `gnome-settings` | GNOME dconf settings |
-| `/tmp/big_enable_jamesdsp` | `jamesdsp` | Audio enhancement state |
 | `/tmp/big_improve_display` | `display-profile` | ICC colour profile state |
 
 `/run/biglinux-live/` is a different directory, used only by the Calamares and
