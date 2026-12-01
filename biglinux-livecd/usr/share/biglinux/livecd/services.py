@@ -421,7 +421,13 @@ class SystemService:
             self._write_live_state_file(self.display_profile_state_file, "enabled")
         else:
             self._remove_live_state_file(self.display_profile_state_file)
-        self._run_command(["/usr/bin/icc_profile_apply", action], as_root=False)
+        # Before the wizard's KWin is killed: kscreen-doctor, which the script
+        # runs, aborts when its compositor goes away under it.
+        self._run_command(
+            ["/usr/bin/icc_profile_apply", action],
+            as_root=False,
+            wait_for_completion=True,
+        )
 
     def get_desktop_image_path(self, layout_name: str) -> str:
         if self.get_desktop_environment() == "GNOME":
