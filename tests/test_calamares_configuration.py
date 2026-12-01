@@ -534,6 +534,21 @@ def test_profiles_use_supported_password_requirement() -> None:
         assert configuration["passwordRequirements"] == {"minLength": 1}
 
 
+def test_new_accounts_stay_out_of_input_group() -> None:
+    """Guards: security: the input group reads every keyboard, the login screen's included."""
+    profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+
+    for module in ("users.conf", "usersq.conf"):
+        configuration_file = profiles / "biglinux/modules" / module
+        configuration = yaml.safe_load(configuration_file.read_text(encoding="utf-8"))
+        # An entry is a group name or a mapping with its name.
+        groups = {
+            entry["name"] if isinstance(entry, dict) else entry
+            for entry in configuration["defaultGroups"]
+        }
+        assert "input" not in groups, configuration_file
+
+
 def test_profiles_make_luks_generation_explicit() -> None:
     profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
 
