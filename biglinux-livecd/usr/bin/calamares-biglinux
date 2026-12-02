@@ -301,26 +301,22 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 		fi
 	fi
 
-	# The session runs its Qt applications under Kvantum, which is what gives
-	# them their rounded widgets; the installer was started without the
-	# override and so fell back to Qt's built-in style, looking nothing like
-	# the rest of the desktop. The override is only set when the plugin is
-	# really installed, because naming a missing style lands Qt on that same
-	# fallback. The theme itself comes from the kvantum.kvconfig copied above.
+	# Started without an override, the installer fell back to Qt's built-in
+	# style, looking nothing like the rest of the desktop. It takes the style
+	# the session's kdeglobals copied above names (Big, or Kvantum for whoever
+	# picked it); a style that is not installed lands Qt on the same fallback.
 	calamares_environment=(QT_QPA_PLATFORMTHEME=kde QT_QUICK_BACKEND=software)
-	for qt_styles_directory in /usr/lib/qt6/plugins/styles /usr/lib/qt/plugins/styles; do
-		if [[ -e $qt_styles_directory/libkvantum.so ]]; then
-			calamares_environment+=(QT_STYLE_OVERRIDE=kvantum)
-			break
-		fi
-	done
+	widget_style=$(kreadconfig6 --file /root/.config/kdeglobals --group KDE --key widgetStyle)
+	if [[ -n $widget_style ]]; then
+		calamares_environment+=(QT_STYLE_OVERRIDE="$widget_style")
+	fi
 
-	# Kvantum is a QStyle, so it only reaches the Qt Widgets parts: the pages
-	# and the navigation are QtQuick Controls, which have a style of their own
-	# and were left on Qt's Basic default - square controls next to every
-	# other Qt application. org.kde.desktop hands their painting back to the
-	# QStyle, so they follow Kvantum like the widgets do; Fusion at least
-	# follows the palette when that style is not installed.
+	# A QStyle only reaches the Qt Widgets parts: the pages and the navigation
+	# are QtQuick Controls, which have a style of their own and were left on
+	# Qt's Basic default - square controls next to every other Qt application.
+	# org.kde.desktop hands their painting back to the QStyle, so they follow
+	# it like the widgets do; Fusion at least follows the palette when that
+	# style is not installed.
 	if [[ -d /usr/lib/qt6/qml/org/kde/desktop ]]; then
 		calamares_environment+=(QT_QUICK_CONTROLS_STYLE=org.kde.desktop)
 	else

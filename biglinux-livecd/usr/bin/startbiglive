@@ -670,7 +670,6 @@ else
 	if [[ $plasma_display_manager == true ]]; then
 		export DESKTOP_SESSION=KDE
 		export XDG_SESSION_DESKTOP=KDE
-		export QT_QPA_PLATFORMTHEME=kvantum
 		export GDMSESSION=KDE
 		export XDG_CURRENT_DESKTOP=KDE
 		export QT_SCALE_FACTOR_ROUNDING_POLICY=RoundPreferFloor
