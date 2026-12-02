@@ -301,10 +301,10 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 		fi
 	fi
 
-	# Started without an override, the installer fell back to Qt's built-in
-	# style, looking nothing like the rest of the desktop. It takes the style
-	# the session's kdeglobals copied above names (Big, or Kvantum for whoever
-	# picked it); a style that is not installed lands Qt on the same fallback.
+	# The KDE platform theme already applies the widgetStyle of the kdeglobals
+	# copied above (Big, or Kvantum for whoever picked it); the override
+	# carries it to images without that plugin. A style that is not installed
+	# leaves Qt on its built-in one.
 	calamares_environment=(QT_QPA_PLATFORMTHEME=kde QT_QUICK_BACKEND=software)
 	widget_style=$(kreadconfig6 --file /root/.config/kdeglobals --group KDE --key widgetStyle)
 	if [[ -n $widget_style ]]; then
@@ -312,8 +312,7 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 	fi
 
 	# A QStyle only reaches the Qt Widgets parts: the pages and the navigation
-	# are QtQuick Controls, which have a style of their own and were left on
-	# Qt's Basic default - square controls next to every other Qt application.
+	# are QtQuick Controls, whose own default is Qt's square Basic style.
 	# org.kde.desktop hands their painting back to the QStyle, so they follow
 	# it like the widgets do; Fusion at least follows the palette when that
 	# style is not installed.

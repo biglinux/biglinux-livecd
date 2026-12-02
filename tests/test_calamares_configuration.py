@@ -816,7 +816,7 @@ for (const language of languages) {{
 }}
 // An unknown locale has to fall back to the source text, not to undefined.
 if (module_.t("Review", "xx_YY|marker") !== "Review") missing.push("fallback broken");
-// zh_TW resolves through the zh fallback too, in the wrong script.
+// Without its own catalog, zh_TW falls back to zh, which is Simplified.
 if (module_.t("Password", "zh_TW|marker") !== "密碼") missing.push("zh_TW: Simplified");
 console.log(JSON.stringify(missing));
 """

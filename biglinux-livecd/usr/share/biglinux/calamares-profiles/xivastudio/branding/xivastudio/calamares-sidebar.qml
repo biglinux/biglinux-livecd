@@ -27,6 +27,25 @@ Rectangle {
 
     color: sidebarBackground
 
+    // ViewManager never reports its step names changed, so a language switch
+    // rebuilds the rows. The welcome page records the new language in global
+    // storage, which is the signal to look.
+    property string language: Qt.locale().name
+    function followLanguage() {
+        const current = Qt.locale().name
+        if (current !== root.language) {
+            root.language = current
+            stepList.model = null
+            stepList.model = ViewManager
+        }
+    }
+    Connections {
+        target: Global
+        // Global storage emits changed() still holding its lock, and the
+        // steps may read it while the rows are rebuilt.
+        function onChanged() { Qt.callLater(root.followLanguage) }
+    }
+
     LayoutMirroring.enabled:
         Qt.application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true

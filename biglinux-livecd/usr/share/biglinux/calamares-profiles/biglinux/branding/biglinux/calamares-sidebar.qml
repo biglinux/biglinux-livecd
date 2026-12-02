@@ -21,14 +21,14 @@ Rectangle {
 
     readonly property string localeKey:
         language + "|" + qsTr("__biglinux_language_marker__")
-    // ViewManager never reports its step names changed, so after a language
-    // switch the rows kept the first language. The welcome page records the
-    // new language in global storage, and the rows are rebuilt then.
+    // ViewManager never reports its step names changed, so a language switch
+    // rebuilds the rows. The welcome page records the new language in global
+    // storage, which is the signal to look.
     property string language: Qt.locale().name
     function followLanguage() {
-        const language = Qt.locale().name
-        if (language !== root.language) {
-            root.language = language
+        const current = Qt.locale().name
+        if (current !== root.language) {
+            root.language = current
             stepList.model = null
             stepList.model = ViewManager
         }
@@ -80,16 +80,14 @@ Rectangle {
 
     // Each step shows what it is about. The icons are drawn in white, which
     // is what the dark panel needs on every state.
-    function stepName(stepIndex) {
-        const names = [
-            "welcome", "location", "keyboard", "partition",
-            "users", "summary", "install", "finish"
-        ]
-        return stepIndex < names.length ? names[stepIndex] : "summary"
-    }
+    readonly property var stepNames: [
+        "welcome", "location", "keyboard", "partition",
+        "users", "summary", "install", "finish"
+    ]
 
     function stepIcon(stepIndex) {
-        return "icons/" + stepName(stepIndex) + ".svg"
+        const name = stepIndex < stepNames.length ? stepNames[stepIndex] : "summary"
+        return "icons/" + name + ".svg"
     }
 
     function firstStepLabel(translatedLabel) {
@@ -104,13 +102,13 @@ Rectangle {
         return translatedLabel
     }
 
-    function stepLabel(stepIndex, translatedLabel) {
+    function stepTitle(stepIndex, translatedLabel) {
         if (stepIndex === 0) {
             return firstStepLabel(translatedLabel)
         }
         // Calamares names the QML summary step once, in the language it
         // started with; the page it opens is titled Review.
-        if (stepName(stepIndex) === "summary") {
+        if (stepNames[stepIndex] === "summary") {
             return tr("Review")
         }
         return translatedLabel
@@ -358,7 +356,7 @@ Rectangle {
                                 id: stepLabel
 
                                 Layout.fillWidth: true
-                                text: root.stepLabel(index, display)
+                                text: root.stepTitle(index, display)
                                 color: stepDelegate.isCurrent
                                     ? root.primaryText
                                     : root.secondaryText
