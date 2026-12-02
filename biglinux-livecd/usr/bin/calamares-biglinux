@@ -342,7 +342,7 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 		# runuser keeps root's HOME, where the user's dconf database is not.
 		value=$(runuser -u "$user" -- env HOME="$user_home" gsettings get "$schema" "$key" 2>/dev/null) || return 1
 		[[ -n $value ]] || return 1
-		dbus-launch dconf write "$path" "$value" >/dev/null 2>&1
+		dbus-run-session -- dconf write "$path" "$value" >/dev/null 2>&1
 	}
 
 	copy_gnome_preference org.gnome.desktop.wm.preferences button-layout \
@@ -350,7 +350,7 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 	copy_gnome_preference org.gnome.desktop.interface color-scheme \
 		/org/gnome/desktop/interface/color-scheme || true
 
-	env "${calamares_environment[@]}" dbus-launch /usr/bin/calamares
+	env "${calamares_environment[@]}" dbus-run-session -- /usr/bin/calamares
 
 	session_log=/root/.cache/calamares/session.log
 	if [[ ! -f $session_log || -L $session_log ]]; then
