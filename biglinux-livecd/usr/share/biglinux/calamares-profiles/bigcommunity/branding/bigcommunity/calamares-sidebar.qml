@@ -20,14 +20,13 @@ Rectangle {
     color: palette.window
 
     readonly property string localeKey:
-        (language || Qt.locale().name) + "|" + qsTr("__biglinux_language_marker__")
+        language + "|" + qsTr("__biglinux_language_marker__")
     // ViewManager never reports its step names changed, so after a language
-    // switch the rows kept the first language. The new language lands in
-    // global storage, and the rows are rebuilt from it.
-    property string language: ""
+    // switch the rows kept the first language. The welcome page records the
+    // new language in global storage, and the rows are rebuilt then.
+    property string language: Qt.locale().name
     function followLanguage() {
-        const settings = Global.value("localeConf")
-        const language = settings ? String(settings.LANG) : ""
+        const language = Qt.locale().name
         if (language !== root.language) {
             root.language = language
             stepList.model = null
@@ -36,8 +35,8 @@ Rectangle {
     }
     Connections {
         target: Global
-        // Global storage emits changed() still holding its lock, so reading
-        // it here would deadlock.
+        // Global storage emits changed() still holding its lock, and the
+        // steps may read it while the rows are rebuilt.
         function onChanged() { Qt.callLater(root.followLanguage) }
     }
     // Rows share whatever height the panel has left, so the list never
