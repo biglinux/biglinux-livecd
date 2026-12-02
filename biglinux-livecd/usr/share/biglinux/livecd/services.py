@@ -420,8 +420,7 @@ class SystemService:
                 "systemctl",
                 "--user",
                 "stop",
-                "xdg-desktop-portal*.service",
-                "plasma-xdg-desktop-portal-kde.service",
+                "*xdg-desktop-portal*.service",
             ],
             wait_for_completion=True,
         )
