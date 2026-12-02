@@ -739,6 +739,18 @@ def test_every_module_named_in_a_sequence_exists() -> None:
                     assert module in available, f"{settings_file}: no module {module}"
 
 
+def test_profiles_share_one_branding_catalog() -> None:
+    """Guards: regression: a translation added to one profile only.
+
+    The installer refuses links inside a profile, so BigCommunity carries a
+    copy of the BigLinux catalog instead of pointing at it.
+    """
+    branding = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+    shared = (branding / "biglinux/branding/biglinux/i18n.js").read_bytes()
+    copy = (branding / "bigcommunity/branding/bigcommunity/i18n.js").read_bytes()
+    assert copy == shared
+
+
 def test_branding_catalog_covers_every_string_and_language() -> None:
     """The installer's own screens are translated here, not through gettext.
 
@@ -790,10 +802,13 @@ const used = {json.dumps(used)};
 const languages = {json.dumps(languages)};
 const missing = [];
 for (const language of languages) {{
-    if (module_.b[language] === undefined) {{ missing.push(language + ": absent"); continue; }}
+    // Resolved as translate() does: the regional catalog, else the language's.
+    const name = language.toLowerCase();
+    const catalog = module_.b[name] !== undefined ? module_.b[name] : module_.b[name.split("_")[0]];
+    if (catalog === undefined) {{ missing.push(language + ": absent"); continue; }}
     for (const source of used) {{
         const target = module_.t(source, language + "|marker");
-        if (module_.b[language][source] === undefined) missing.push(language + ": " + source);
+        if (catalog[source] === undefined) missing.push(language + ": " + source);
         // A placeholder dropped in translation shows a literal %1 to the user.
         else if ((source.match(/%1/g) || []).length !== (target.match(/%1/g) || []).length)
             missing.push(language + ": placeholder in " + source);
