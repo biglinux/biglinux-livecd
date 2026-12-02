@@ -45,25 +45,22 @@ def write_text(filepath: str, content: str) -> None:
                 pass
 
 
-def _read_optional_regular_text(filepath: str) -> str:
-    try:
-        descriptor = os.open(
-            filepath,
-            os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
-        )
-    except FileNotFoundError:
-        return ""
+def read_text(filepath: str) -> str:
+    descriptor = os.open(
+        filepath,
+        os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+    )
     try:
         file_stat = os.fstat(descriptor)
         if not stat.S_ISREG(file_stat.st_mode):
-            raise OSError("user configuration source is not a regular file")
+            raise OSError("configuration source is not a regular file")
         if file_stat.st_size > MAX_CONFIG_BYTES:
-            raise OSError("user configuration exceeds its size limit")
+            raise OSError("configuration exceeds its size limit")
         with os.fdopen(descriptor, "r", encoding="utf-8") as config_file:
             descriptor = -1
             content = config_file.read(MAX_CONFIG_BYTES + 1)
             if len(content.encode("utf-8")) > MAX_CONFIG_BYTES:
-                raise OSError("user configuration grew beyond its size limit")
+                raise OSError("configuration grew beyond its size limit")
             return content
     finally:
         if descriptor >= 0:
@@ -113,5 +110,8 @@ def update_ini_text(  # noqa: C901 - single-pass parser preserves comments and o
 
 
 def update_ini_file(filepath: str, section: str, settings: Mapping[str, str]) -> None:
-    current = _read_optional_regular_text(filepath)
+    try:
+        current = read_text(filepath)
+    except FileNotFoundError:
+        current = ""
     write_text(filepath, update_ini_text(current, section, settings))
