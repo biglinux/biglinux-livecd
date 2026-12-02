@@ -413,6 +413,12 @@ class SystemService:
         logger.info("Finalizing setup...")
 
         self._finalize_display_profile(config.enable_enhanced_contrast)
+        # The portals the wizard started speak to its compositor and abort when
+        # it goes away; the desktop session starts its own.
+        self._run_command(
+            ["systemctl", "--user", "stop", "xdg-desktop-portal*.service"],
+            wait_for_completion=True,
+        )
         self._run_command(["killall", "kwin_wayland"])
 
     def _finalize_display_profile(self, is_enabled: bool) -> None:
