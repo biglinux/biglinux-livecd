@@ -416,7 +416,13 @@ class SystemService:
         # The portals the wizard started speak to its compositor and abort when
         # it goes away; the desktop session starts its own.
         self._run_command(
-            ["systemctl", "--user", "stop", "xdg-desktop-portal*.service"],
+            [
+                "systemctl",
+                "--user",
+                "stop",
+                "xdg-desktop-portal*.service",
+                "plasma-xdg-desktop-portal-kde.service",
+            ],
             wait_for_completion=True,
         )
         self._run_command(["killall", "kwin_wayland"])

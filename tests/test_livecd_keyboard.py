@@ -68,7 +68,16 @@ def test_portals_stop_before_kwin(tmp_path: Path) -> None:
     service.finalize_setup(SetupConfig())
 
     commands = [command for command, _wait in calls]
-    stop = (["systemctl", "--user", "stop", "xdg-desktop-portal*.service"], True)
+    stop = (
+        [
+            "systemctl",
+            "--user",
+            "stop",
+            "xdg-desktop-portal*.service",
+            "plasma-xdg-desktop-portal-kde.service",
+        ],
+        True,
+    )
     assert stop in calls
     assert commands.index(stop[0]) < commands.index(["killall", "kwin_wayland"])
 
