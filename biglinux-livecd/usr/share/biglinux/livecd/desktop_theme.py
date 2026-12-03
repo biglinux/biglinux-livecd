@@ -10,7 +10,10 @@ from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
-KVANTUM_STYLE_PLUGIN = "/usr/lib/qt6/plugins/styles/libkvantum.so"
+KVANTUM_STYLE_PLUGINS = (
+    "/usr/lib/qt6/plugins/styles/libkvantum.so",
+    "/usr/lib/qt/plugins/styles/libkvantum.so",
+)
 GNOME_LIGHT_STYLE_UUID = "light-style@gnome-shell-extensions.gcampax.github.com"
 GNOME_USER_THEME_UUID = "user-theme@gnome-shell-extensions.gcampax.github.com"
 GNOME_KIWI_UUID = "kiwi@kemma"
@@ -348,7 +351,7 @@ def apply_simple_theme(host: ThemeHost, theme: str) -> bool:
     home = os.path.expanduser("~")
     # Images on the Big style have no Kvantum; its theme file would only be
     # left behind for nothing to read.
-    if os.path.exists(KVANTUM_STYLE_PLUGIN):
+    if any(os.path.exists(plugin) for plugin in KVANTUM_STYLE_PLUGINS):
         kvantum_theme = "BigAdwaitaRoundGtkDark" if dark else "BigAdwaitaRoundGtk"
         if not host._write_user_config_file(
             os.path.join(home, ".config", "Kvantum", "kvantum.kvconfig"),
