@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -798,3 +799,75 @@ def test_packaging_no_longer_replaces_distribution_binaries() -> None:
     # -c is --check-format plus the header and domain checks.
     assert "msgfmt -c" in pkgbuild
     assert "python -m compileall" in pkgbuild
+
+
+def _run_integrity_gate(
+    tmp_path: Path, prepare
+) -> tuple[subprocess.CompletedProcess, str]:
+    launcher = (PACKAGE / "usr/bin/calamares-biglinux").read_text(encoding="utf-8")
+    start = launcher.index("# A state counts only as a regular file")
+    end = launcher.index("\ncalamares_profile_resolver=", start)
+    state = tmp_path / "integrity"
+    state.mkdir()
+    prepare(state)
+    calls = tmp_path / "calls"
+    dialog = tmp_path / "dialog"
+    dialog.write_text(
+        '#!/bin/sh\nprintf "%s|%s\\n" "$*" "$(cat)" >>"$CALLS"\n'
+        '[ "$1" != integrity-wait ] || [ "$(tail -n1 "$CALLS" | cut -d"|" -f2)" = verified ]\n',
+        encoding="utf-8",
+    )
+    dialog.chmod(0o755)
+    script = (
+        "set -uo pipefail\n"
+        f"integrity_state_directory={shlex.quote(str(state))}\n"
+        f"gtk_dialog=({shlex.quote(str(dialog))})\n"
+        + launcher[start:end]
+        + "\necho reached-installer\n"
+    )
+    result = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "CALLS": str(calls)},
+    )
+    return result, calls.read_text(encoding="utf-8") if calls.exists() else ""
+
+
+def test_installer_refuses_media_that_failed_the_boot_check(tmp_path: Path) -> None:
+    """A check that failed before the installer opened is reported, and the
+    installer stops instead of copying a damaged image."""
+    result, calls = _run_integrity_gate(
+        tmp_path, lambda state: (state / "failed").write_text("", encoding="utf-8")
+    )
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert "reached-installer" not in result.stdout
+    assert calls.splitlines()[0].startswith("integrity-wait") and calls.splitlines()[
+        0
+    ].endswith("|failed")
+    assert calls.splitlines()[1].startswith("error --title=Verification failed")
+
+
+def test_installer_trusts_only_a_verified_state_file(tmp_path: Path) -> None:
+    def link_verified(state: Path) -> None:
+        real = state.parent / "elsewhere"
+        real.write_text("verified\n", encoding="utf-8")
+        (state / "verified").symlink_to(real)
+        (state / "failed").write_text("", encoding="utf-8")
+
+    result, calls = _run_integrity_gate(tmp_path, link_verified)
+    assert result.returncode == 1
+    assert "reached-installer" not in result.stdout
+    assert "error --title=Verification failed" in calls
+
+
+def test_installer_goes_on_after_a_verified_check(tmp_path: Path) -> None:
+    result, calls = _run_integrity_gate(
+        tmp_path,
+        lambda state: (state / "verified").write_text("verified\n", encoding="utf-8"),
+    )
+    assert result.returncode == 0
+    assert "reached-installer" in result.stdout
+    assert calls == ""

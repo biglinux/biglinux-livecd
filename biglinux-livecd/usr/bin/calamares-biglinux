@@ -36,14 +36,25 @@ fi
 
 gtk_dialog=(/usr/bin/python3 /usr/share/biglinux/calamares/gtk_dialog.py)
 
+# A state counts only as a regular file the check wrote, never a link.
+integrity_state() {
+	[[ -f $integrity_state_directory/$1 && ! -L $integrity_state_directory/$1 ]]
+}
+
+media_verified() {
+	local verification_state=""
+	integrity_state verified && IFS= read -r verification_state <"$integrity_state_directory/verified"
+	[[ $verification_state == verified ]]
+}
+
 wait_for_verification() {
 	local verification_state="" attempt
 	for ((attempt = 0; attempt < 18000; attempt++)); do
-		if [[ -f $integrity_state_directory/verified && ! -L $integrity_state_directory/verified ]]; then
+		if integrity_state verified; then
 			IFS= read -r verification_state <"$integrity_state_directory/verified" || true
 			break
 		fi
-		if [[ -f $integrity_state_directory/failed && ! -L $integrity_state_directory/failed ]]; then
+		if integrity_state failed; then
 			verification_state=failed
 			break
 		fi
@@ -52,8 +63,11 @@ wait_for_verification() {
 	[[ $verification_state == verified ]] && printf '%s\n' verified || printf '%s\n' failed
 }
 
-if [[ ! -f $integrity_state_directory/verified && ! -f $integrity_state_directory/failed ]]; then
-	if ! /usr/bin/systemctl start --no-block biglinux-integrity-check.service; then
+# A check that already failed at boot is reported like one that fails while
+# the installer waits, instead of letting the installer copy a damaged image.
+if ! media_verified; then
+	if ! integrity_state failed &&
+		! /usr/bin/systemctl start --no-block biglinux-integrity-check.service; then
 		printf '%s\n' 'calamares-biglinux: failed to start the integrity verification service' >&2
 		exit 1
 	fi
@@ -66,6 +80,11 @@ if [[ ! -f $integrity_state_directory/verified && ! -f $integrity_state_director
 		--text=$"Checking the integrity of the download and storage device..." \
 		--success-title=$"Verification complete" \
 		--success-text=$"The files are intact."; then
+		# Closing the wait dialog only cancels; a failed check is said out loud.
+		if integrity_state failed; then
+			"${gtk_dialog[@]}" error --title=$"Verification failed" \
+				--text=$"The live media could not be verified. Download the system again or use another USB drive."
+		fi
 		exit 1
 	fi
 fi
