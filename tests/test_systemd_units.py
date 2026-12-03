@@ -113,6 +113,8 @@ def test_integrity_check_starts_at_boot_with_the_lowest_priority(
         PACKAGE / "usr/lib/systemd/system/biglinux-integrity-check.service"
     ).read_text(encoding="utf-8")
     assert "WantedBy=graphical.target" in unit
+    # As a oneshot it held graphical.target for the whole check.
+    assert "\nType=exec\n" in unit
     # Ordered after graphical.target it waited for network-online.target too.
     assert "\nAfter=local-fs.target display-manager.service\n" in unit
     assert "Before=" not in unit
