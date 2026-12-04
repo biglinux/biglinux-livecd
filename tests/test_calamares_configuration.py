@@ -392,9 +392,11 @@ def test_every_branding_input_has_an_accessible_name() -> None:
                 depth += {"{": 1, "}": -1}.get(text[end], 0)
                 if depth == 0:
                     break
-            if "Accessible.name" not in text[match.end():end]:
+            if "Accessible.name" not in text[match.end() : end]:
                 line = text.count("\n", 0, match.start()) + 1
-                unnamed.append(f"{source.relative_to(profiles)}:{line} {match.group(1)}")
+                unnamed.append(
+                    f"{source.relative_to(profiles)}:{line} {match.group(1)}"
+                )
     assert unnamed == []
 
 
@@ -482,10 +484,14 @@ def test_launcher_preserves_mhwd_configuration_and_skips_free_driver_job() -> No
 @pytest.mark.parametrize("profile_name", ["bigcommunity", "biglinux"])
 def test_profile_installs_drivers_with_big_driver_manager_cli(profile_name) -> None:
     profile = (
-        REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles" / profile_name
+        REPOSITORY
+        / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+        / profile_name
     )
     settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
-    steps = [step for phase in settings["sequence"] for s in phase.values() for step in s]
+    steps = [
+        step for phase in settings["sequence"] for s in phase.values() for step in s
+    ]
 
     assert "mhwdcfg" not in steps
     assert not (profile / "modules/mhwdcfg.conf").exists()
@@ -511,7 +517,9 @@ def test_xivastudio_still_installs_drivers_with_mhwd() -> None:
         REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles/xivastudio"
     )
     settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
-    steps = [step for phase in settings["sequence"] for s in phase.values() for step in s]
+    steps = [
+        step for phase in settings["sequence"] for s in phase.values() for step in s
+    ]
     assert "mhwdcfg" in steps
     assert (profile / "modules/mhwdcfg.conf").is_file()
 
@@ -521,7 +529,7 @@ def test_launcher_accepts_profiles_without_mhwdcfg() -> None:
         encoding="utf-8"
     )
 
-    assert '[[ -e $temporary_directory/modules/mhwdcfg.conf ]] &&' in launcher
+    assert "[[ -e $temporary_directory/modules/mhwdcfg.conf ]] &&" in launcher
 
 
 def test_profiles_use_supported_password_requirement() -> None:
