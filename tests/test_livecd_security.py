@@ -21,12 +21,14 @@ def run_bash(
 ) -> subprocess.CompletedProcess[str]:
     merged_environment = os.environ.copy()
     merged_environment.update(environment)
+    # No terminal input: a stub that reads stdin would wait on it under -s.
     return subprocess.run(
         ["bash", "-c", script],
         check=False,
         capture_output=True,
         text=True,
         env=merged_environment,
+        stdin=subprocess.DEVNULL,
     )
 
 
@@ -744,6 +746,7 @@ def test_privileged_installer_uses_a_minimal_environment() -> None:
             check=False,
             capture_output=True,
             text=True,
+            stdin=subprocess.DEVNULL,
             env={
                 "PATH": f"{stubs}:/usr/bin:/bin",
                 "USER": "liveuser",
@@ -834,13 +837,7 @@ def _run_integrity_gate(
         + launcher[start:end]
         + "\necho reached-installer\n"
     )
-    result = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "CALLS": str(calls)},
-    )
+    result = run_bash(script, environment={"CALLS": str(calls)})
     return result, calls.read_text(encoding="utf-8") if calls.exists() else ""
 
 
