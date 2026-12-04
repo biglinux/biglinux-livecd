@@ -351,6 +351,7 @@ _start_kwin_wizard
     # for one of its own options.
     arguments = capture.read_bytes().split(b"\0")[:-1]
     assert arguments == [
+        b"--config-file=/usr/share/biglinux/livecd/wizard-bus.conf",
         b"--",
         b"kwin_wayland",
         b"--drm",
@@ -1013,3 +1014,27 @@ def test_installer_goes_on_after_a_verified_check(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert "reached-installer" in result.stdout
     assert calls == ""
+
+
+def test_wizard_bus_refuses_an_accessibility_launcher() -> None:
+    """Guards: regression: the private bus started a second launcher that took
+    the session's accessibility socket."""
+    livecd = PACKAGE / "usr/share/biglinux/livecd"
+    config = (livecd / "wizard-bus.conf").read_text(encoding="utf-8")
+    services = "<servicedir>/usr/share/biglinux/livecd/wizard-bus-services</servicedir>"
+    # dbus-daemon takes a service from the first directory listed.
+    assert config.index(services) < config.index(
+        "<include>/usr/share/dbus-1/session.conf</include>"
+    )
+    service = (livecd / "wizard-bus-services/org.a11y.Bus.service").read_text(
+        encoding="utf-8"
+    )
+    assert service.splitlines() == [
+        "[D-BUS Service]",
+        "Name=org.a11y.Bus",
+        "Exec=/usr/bin/false",
+    ]
+    assert (
+        "--config-file=/usr/share/biglinux/livecd/wizard-bus.conf"
+        in STARTBIGLIVE.read_text(encoding="utf-8")
+    )

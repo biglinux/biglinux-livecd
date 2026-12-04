@@ -347,14 +347,16 @@ _restore_accessibility_bus() {
 # variables go to the bus daemon itself, which hands them to the services it
 # activates: a service started without AT_SPI_BUS_ADDRESS asks the private bus
 # for org.a11y.Bus, and the launcher it activates rebinds the session's socket,
-# so the wizard and Orca end up on different buses.
+# so the wizard and Orca end up on different buses. The bus refuses to start
+# that launcher at all (wizard-bus.conf): services it starts still ask for it.
 _run_on_wizard_bus() {
 	local -a assignments=()
 	while [[ $1 == *=* ]]; do
 		assignments+=("$1")
 		shift
 	done
-	env "${assignments[@]}" dbus-run-session -- "$@"
+	env "${assignments[@]}" dbus-run-session \
+		--config-file=/usr/share/biglinux/livecd/wizard-bus.conf -- "$@"
 }
 
 # Claims the setup wizard for this session, if it has not run yet.
