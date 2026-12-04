@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import os
+import shlex
 import stat
 import subprocess
 import tempfile
 from pathlib import Path
+
+import pytest
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 PACKAGE = REPOSITORY / "biglinux-livecd"
@@ -20,12 +23,14 @@ def run_bash(
 ) -> subprocess.CompletedProcess[str]:
     merged_environment = os.environ.copy()
     merged_environment.update(environment)
+    # No terminal input: a stub that reads stdin would wait on it under -s.
     return subprocess.run(
         ["bash", "-c", script],
         check=False,
         capture_output=True,
         text=True,
         env=merged_environment,
+        stdin=subprocess.DEVNULL,
     )
 
 
@@ -305,39 +310,48 @@ def test_startbiglive_passes_wizard_as_single_kwin_session(tmp_path: Path) -> No
     end = source.index("\n# Start mutter compositor", start)
     function = source[start:end]
     capture = tmp_path / "kwin-arguments"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # An executable, as the real one: the bus daemon it starts has to receive
+    # the accessibility address in its own environment, which a shell function
+    # standing in for it would never show.
+    make_stub(
+        bin_dir,
+        "dbus-run-session",
+        'printf "%s\\0" "$@" >"$CAPTURE"\n'
+        'printf "%s" "${AT_SPI_BUS_ADDRESS-}" >"$CAPTURE.address"\nsleep 0.2\n',
+    )
     result = run_bash(
         f"""
 _log() {{ :; }}
 gsettings() {{ :; }}
+gdbus() {{ printf "%s\\n" "('unix:path=/run/user/1000/at-spi/bus',)"; }}
 _detect_multi_gpu() {{
     is_multi_gpu=0
     primary_card=
     has_nvidia_proprietary=0
 }}
 sleep() {{ :; }}
-dbus-run-session() {{
-    printf '%s\\0' "$@" >"$CAPTURE"
-    command sleep 0.2
-}}
 {function}
 _start_kwin_wizard
 """,
-        environment={"CAPTURE": str(capture)},
+        environment={
+            "CAPTURE": str(capture),
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "AT_SPI_BUS_ADDRESS": "",
+        },
     )
     assert result.returncode == 0, result.stderr
+    # Services the private bus starts take the daemon's environment: without
+    # the address there, a portal starts an accessibility bus of its own.
+    assert (
+        tmp_path / "kwin-arguments.address"
+    ).read_text() == "unix:path=/run/user/1000/at-spi/bus"
+    # The wizard command has to stay a single argument, or kwin takes "main.py"
+    # for one of its own options.
     arguments = capture.read_bytes().split(b"\0")[:-1]
-    # The wizard runs on a private session bus, so the captured arguments start
-    # with dbus-run-session's own "--" and the "env" that carries any forced
-    # variables. What matters here is what comes after: the wizard command has
-    # to stay a single argument, or kwin takes "main.py" for one of its own
-    # options.
-    # dbus-run-session's own arguments come first, then "env" and whatever the
-    # wizard's environment carries; the command follows.
-    assert arguments[:2] == [b"--", b"env"], arguments
-    command = arguments[2:]
-    while command and b"=" in command[0]:
-        command = command[1:]
-    assert command == [
+    assert arguments == [
+        b"--",
         b"kwin_wayland",
         b"--drm",
         b"--no-lockscreen",
@@ -565,26 +579,123 @@ write_live_state unsupported value >/dev/null 2>&1; printf 'unsupported=%s\n' "$
     assert list(state_directory.glob(".language.*")) == []
 
 
-def test_efi_probe_excludes_the_live_device_tree() -> None:
+@pytest.mark.parametrize(("live_transport", "count"), [("usb", "2"), ("sata", "3")])
+def test_efi_probe_sets_aside_only_an_external_live_medium(
+    live_transport: str, count: str
+) -> None:
+    """A USB stick's own ESP is the image's; an internal disk the live system
+    booted from may hold a system to match."""
     result = run_bash(
         """
 source "$STORAGE_PROBE"
-test_findmnt() { printf '%s\n' /dev/sdb1; }
+test_findmnt() { printf '%s\\n' /dev/sdb1; }
 test_lsblk() {
     case "$*" in
-        *PATH,PARTTYPE*)
-            printf '%s\n' \
-                '/dev/sda1 c12a7328-f81f-11d2-ba4b-00a0c93ec93b' \
-                '/dev/sdb2 C12A7328-F81F-11D2-BA4B-00A0C93EC93B' \
-                '/dev/sdc1 0xef' \
-                '/dev/sda2 0x8300'
+        *PATH,RM,TRAN*)
+            printf '%s\\n' \\
+                'PATH="/dev/sdb1" RM="0" TRAN=""' \\
+                "PATH=\\"/dev/sdb\\" RM=\\"0\\" TRAN=\\"$LIVE_TRANSPORT\\""
             ;;
-        */dev/sdb1) printf '%s\n' /dev/sdb1 /dev/sdb ;;
-        */dev/sdb2) printf '%s\n' /dev/sdb2 /dev/sdb ;;
-        */dev/sda1) printf '%s\n' /dev/sda1 /dev/sda ;;
-        */dev/sdc1) printf '%s\n' /dev/sdc1 /dev/sdc ;;
+        *PATH,TYPE,PARTTYPE,FSTYPE*)
+            printf '%s\\n' \\
+                'PATH="/dev/sda" TYPE="disk" PARTTYPE="" FSTYPE=""' \\
+                'PATH="/dev/sda1" TYPE="part" PARTTYPE="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" FSTYPE="vfat"' \\
+                'PATH="/dev/sdb2" TYPE="part" PARTTYPE="C12A7328-F81F-11D2-BA4B-00A0C93EC93B" FSTYPE="vfat"' \\
+                'PATH="/dev/sdc1" TYPE="part" PARTTYPE="0xef" FSTYPE=""' \\
+                'PATH="/dev/sda2" TYPE="part" PARTTYPE="0x8300" FSTYPE="ext4"'
+            ;;
+        */dev/sdb2) printf '%s\\n' /dev/sdb2 /dev/sdb ;;
+        */dev/sda1) printf '%s\\n' /dev/sda1 /dev/sda ;;
+        */dev/sdc1) printf '%s\\n' /dev/sdc1 /dev/sdc ;;
         *) return 1 ;;
     esac
+}
+findmnt_command=test_findmnt
+lsblk_command=test_lsblk
+count_non_live_efi_partitions /run/miso/bootmnt
+""",
+        environment={
+            "STORAGE_PROBE": str(STORAGE_PROBE),
+            "LIVE_TRANSPORT": live_transport,
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == count
+
+
+def test_efi_probe_follows_a_loopback_iso_to_its_stick() -> None:
+    """An ISO file GRUB booted from a USB stick leaves /dev/loop0 as the live
+    source; the stick holding the file is the medium set aside."""
+    result = run_bash(
+        """
+source "$STORAGE_PROBE"
+test_findmnt() {
+    case "$*" in
+        *--target\\ /run/miso/bootmnt*) printf '%s\\n' /dev/loop0 ;;
+        *--target\\ /run/miso/img_dev/biglinux.iso*) printf '%s\\n' /dev/sdb1 ;;
+        *) return 1 ;;
+    esac
+}
+test_losetup() { printf '%s\\n' /run/miso/img_dev/biglinux.iso; }
+test_lsblk() {
+    case "$*" in
+        *PATH,RM,TRAN\\ /dev/sdb1)
+            printf '%s\\n' 'PATH="/dev/sdb1" RM="1" TRAN=""' \\
+                'PATH="/dev/sdb" RM="1" TRAN="usb"'
+            ;;
+        *PATH,RM,TRAN\\ /dev/loop0)
+            printf '%s\\n' 'PATH="/dev/loop0" RM="0" TRAN=""'
+            ;;
+        *PATH,TYPE,PARTTYPE,FSTYPE*)
+            printf '%s\\n' 'PATH="/dev/sdb2" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat"'
+            ;;
+        */dev/sdb2) printf '%s\\n' /dev/sdb2 /dev/sdb ;;
+        *) return 1 ;;
+    esac
+}
+fat_holds_efi_directory() { return 0; }
+findmnt_command=test_findmnt
+losetup_command=test_losetup
+lsblk_command=test_lsblk
+count_non_live_efi_partitions /run/miso/bootmnt
+""",
+        environment={"STORAGE_PROBE": str(STORAGE_PROBE)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "0"
+
+
+def test_efi_probe_counts_fat_partitions_that_hold_efi() -> None:
+    """A FAT partition of another type counts when it holds \\EFI, on another
+    USB stick too; the external live medium's own is never opened."""
+    result = run_bash(
+        """
+source "$STORAGE_PROBE"
+test_findmnt() { printf '%s\\n' /dev/sdb1; }
+test_lsblk() {
+    case "$*" in
+        *PATH,RM,TRAN*)
+            printf '%s\\n' 'PATH="/dev/sdb1" RM="1" TRAN=""' \\
+                'PATH="/dev/sdb" RM="1" TRAN="usb"'
+            ;;
+        *PATH,TYPE,PARTTYPE,FSTYPE*)
+            printf '%s\\n' \\
+                'PATH="/dev/sda1" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat"' \\
+                'PATH="/dev/sda2" TYPE="part" PARTTYPE="" FSTYPE="vfat"' \\
+                'PATH="/dev/sdb2" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat"' \\
+                'PATH="/dev/sde1" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat"' \\
+                'PATH="/dev/sdd" TYPE="disk" PARTTYPE="" FSTYPE="vfat"' \\
+                'PATH="/dev/sda3" TYPE="part" PARTTYPE="0x83" FSTYPE="ext4"'
+            ;;
+        */dev/sdb2) printf '%s\\n' /dev/sdb2 /dev/sdb ;;
+        */dev/sde1) printf '%s\\n' /dev/sde1 /dev/sde ;;
+        */dev/sda*) printf '%s\\n' "${*##* }" /dev/sda ;;
+        *) return 1 ;;
+    esac
+}
+fat_holds_efi_directory() {
+    printf 'opened %s\\n' "$1" >&2
+    [[ $1 == /dev/sda1 || $1 == /dev/sde1 ]]
 }
 findmnt_command=test_findmnt
 lsblk_command=test_lsblk
@@ -594,6 +705,42 @@ count_non_live_efi_partitions /run/miso/bootmnt
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "2"
+    assert result.stderr.split() == [
+        "opened",
+        "/dev/sda1",
+        "opened",
+        "/dev/sda2",
+        "opened",
+        "/dev/sde1",
+    ]
+
+
+def test_mounted_fat_is_judged_by_its_mounts(tmp_path: Path) -> None:
+    """Guards: a mounted partition is read through its own mounts, escaped
+    targets included, since it cannot be mounted again read-only."""
+    volume = tmp_path / 'a b"c'
+    (volume / "EFI").mkdir(parents=True)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    result = run_bash(
+        r"""
+source "$STORAGE_PROBE"
+test_findmnt() {
+    case "$*" in
+        *sda1) printf 'FSROOT="/" TARGET="%s/a\x20b\x22c"\n' "$ROOT" ;;
+        *sda2) printf 'FSROOT="/EFI/Boot" TARGET="/media/x"\n' ;;
+        *sda3) printf 'FSROOT="/" TARGET="%s/plain"\n' "$ROOT" ;;
+    esac
+}
+findmnt_command=test_findmnt
+for partition in /dev/sda1 /dev/sda2 /dev/sda3; do
+    fat_holds_efi_directory "$partition" && echo yes || echo no
+done
+""",
+        environment={"STORAGE_PROBE": str(STORAGE_PROBE), "ROOT": str(tmp_path)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["yes", "yes", "no"]
 
 
 def test_efi_probe_fails_closed_when_device_ancestry_is_unavailable() -> None:
@@ -734,6 +881,7 @@ def test_privileged_installer_uses_a_minimal_environment() -> None:
             check=False,
             capture_output=True,
             text=True,
+            stdin=subprocess.DEVNULL,
             env={
                 "PATH": f"{stubs}:/usr/bin:/bin",
                 "USER": "liveuser",
@@ -798,3 +946,69 @@ def test_packaging_no_longer_replaces_distribution_binaries() -> None:
     # -c is --check-format plus the header and domain checks.
     assert "msgfmt -c" in pkgbuild
     assert "python -m compileall" in pkgbuild
+
+
+def _run_integrity_gate(
+    tmp_path: Path, prepare
+) -> tuple[subprocess.CompletedProcess, str]:
+    launcher = (PACKAGE / "usr/bin/calamares-biglinux").read_text(encoding="utf-8")
+    start = launcher.index("# A state counts only as a regular file")
+    end = launcher.index("\ncalamares_profile_resolver=", start)
+    state = tmp_path / "integrity"
+    state.mkdir()
+    prepare(state)
+    calls = tmp_path / "calls"
+    dialog = tmp_path / "dialog"
+    dialog.write_text(
+        '#!/bin/sh\nprintf "%s|%s\\n" "$*" "$(cat)" >>"$CALLS"\n'
+        '[ "$1" != integrity-wait ] || [ "$(tail -n1 "$CALLS" | cut -d"|" -f2)" = verified ]\n',
+        encoding="utf-8",
+    )
+    dialog.chmod(0o755)
+    script = (
+        "set -uo pipefail\n"
+        f"integrity_state_directory={shlex.quote(str(state))}\n"
+        f"gtk_dialog=({shlex.quote(str(dialog))})\n"
+        + launcher[start:end]
+        + "\necho reached-installer\n"
+    )
+    result = run_bash(script, environment={"CALLS": str(calls)})
+    return result, calls.read_text(encoding="utf-8") if calls.exists() else ""
+
+
+def test_installer_refuses_media_that_failed_the_boot_check(tmp_path: Path) -> None:
+    """A check that failed before the installer opened is reported, and the
+    installer stops instead of copying a damaged image."""
+    result, calls = _run_integrity_gate(
+        tmp_path, lambda state: (state / "failed").write_text("", encoding="utf-8")
+    )
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert "reached-installer" not in result.stdout
+    assert calls.splitlines()[0].startswith("integrity-wait") and calls.splitlines()[
+        0
+    ].endswith("|failed")
+    assert calls.splitlines()[1].startswith("error --title=Verification failed")
+
+
+def test_installer_trusts_only_a_verified_state_file(tmp_path: Path) -> None:
+    def link_verified(state: Path) -> None:
+        real = state.parent / "elsewhere"
+        real.write_text("verified\n", encoding="utf-8")
+        (state / "verified").symlink_to(real)
+        (state / "failed").write_text("", encoding="utf-8")
+
+    result, calls = _run_integrity_gate(tmp_path, link_verified)
+    assert result.returncode == 1
+    assert "reached-installer" not in result.stdout
+    assert "error --title=Verification failed" in calls
+
+
+def test_installer_goes_on_after_a_verified_check(tmp_path: Path) -> None:
+    result, calls = _run_integrity_gate(
+        tmp_path,
+        lambda state: (state / "verified").write_text("verified\n", encoding="utf-8"),
+    )
+    assert result.returncode == 0
+    assert "reached-installer" in result.stdout
+    assert calls == ""

@@ -255,10 +255,11 @@ _detect_multi_gpu() {
 #
 #   * The Wayland wizard runs on a private session bus (dbus-run-session, so
 #     its kwin cannot fight the Plasma session that follows over org.kde.KWin).
-#     /usr/share/dbus-1/services/org.a11y.Bus.service delegates activation to
-#     the user's systemd manager, which is attached to the *real* bus, so
-#     nothing ever serves org.a11y.Bus on the private one. GTK asks once while
-#     starting up and then disables the bridge for the life of the process.
+#     /usr/share/dbus-1/services/org.a11y.Bus.service names a systemd unit,
+#     which the private daemon cannot reach, so it falls back to Exec= and
+#     starts a second launcher on the session's socket path. The wizard and the
+#     services that bus activates are given the session's address instead, so
+#     nothing asks for it there.
 #-------------------------------------------------------------------------------
 # Variables handed to the wizard's process only, never exported: this script
 # execs the desktop session once the wizard is done.
@@ -342,9 +343,18 @@ _restore_accessibility_bus() {
 #
 # The accessibility bus is deliberately not started here - see
 # _enable_accessibility, which points the wizard at the session's own bus so
-# that a screen reader outside this private bus can still read it.
+# that a screen reader outside this private bus can still read it. The
+# variables go to the bus daemon itself, which hands them to the services it
+# activates: a service started without AT_SPI_BUS_ADDRESS asks the private bus
+# for org.a11y.Bus, and the launcher it activates rebinds the session's socket,
+# so the wizard and Orca end up on different buses.
 _run_on_wizard_bus() {
-	dbus-run-session -- env "$@"
+	local -a assignments=()
+	while [[ $1 == *=* ]]; do
+		assignments+=("$1")
+		shift
+	done
+	env "${assignments[@]}" dbus-run-session -- "$@"
 }
 
 # Claims the setup wizard for this session, if it has not run yet.
@@ -670,7 +680,6 @@ else
 	if [[ $plasma_display_manager == true ]]; then
 		export DESKTOP_SESSION=KDE
 		export XDG_SESSION_DESKTOP=KDE
-		export QT_QPA_PLATFORMTHEME=kvantum
 		export GDMSESSION=KDE
 		export XDG_CURRENT_DESKTOP=KDE
 		export QT_SCALE_FACTOR_ROUNDING_POLICY=RoundPreferFloor
