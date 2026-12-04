@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 PACKAGE = REPOSITORY / "biglinux-livecd"
 KERNEL_OPTIONS = PACKAGE / "usr/lib/biglinux-livecd/kernel-options"
@@ -577,27 +579,123 @@ write_live_state unsupported value >/dev/null 2>&1; printf 'unsupported=%s\n' "$
     assert list(state_directory.glob(".language.*")) == []
 
 
-def test_efi_probe_excludes_the_live_device_tree() -> None:
+@pytest.mark.parametrize(("live_transport", "count"), [("usb", "2"), ("sata", "3")])
+def test_efi_probe_sets_aside_only_an_external_live_medium(
+    live_transport: str, count: str
+) -> None:
+    """A USB stick's own ESP is the image's; an internal disk the live system
+    booted from may hold a system to match."""
     result = run_bash(
         """
 source "$STORAGE_PROBE"
-test_findmnt() { printf '%s\n' /dev/sdb1; }
+test_findmnt() { printf '%s\\n' /dev/sdb1; }
 test_lsblk() {
     case "$*" in
-        *PATH,TYPE,PARTTYPE,FSTYPE,HOTPLUG*)
-            printf '%s\n' \
-                'PATH="/dev/sda" TYPE="disk" PARTTYPE="" FSTYPE="" HOTPLUG="0"' \
-                'PATH="/dev/sda1" TYPE="part" PARTTYPE="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" FSTYPE="vfat" HOTPLUG="0"' \
-                'PATH="/dev/sdb2" TYPE="part" PARTTYPE="C12A7328-F81F-11D2-BA4B-00A0C93EC93B" FSTYPE="vfat" HOTPLUG="0"' \
-                'PATH="/dev/sdc1" TYPE="part" PARTTYPE="0xef" FSTYPE="" HOTPLUG="0"' \
-                'PATH="/dev/sda2" TYPE="part" PARTTYPE="0x8300" FSTYPE="ext4" HOTPLUG="0"'
+        *PATH,RM,TRAN*)
+            printf '%s\\n' \\
+                'PATH="/dev/sdb1" RM="0" TRAN=""' \\
+                "PATH=\\"/dev/sdb\\" RM=\\"0\\" TRAN=\\"$LIVE_TRANSPORT\\""
             ;;
-        */dev/sdb1) printf '%s\n' /dev/sdb1 /dev/sdb ;;
-        */dev/sdb2) printf '%s\n' /dev/sdb2 /dev/sdb ;;
-        */dev/sda1) printf '%s\n' /dev/sda1 /dev/sda ;;
-        */dev/sdc1) printf '%s\n' /dev/sdc1 /dev/sdc ;;
+        *PATH,TYPE,PARTTYPE,FSTYPE*)
+            printf '%s\\n' \\
+                'PATH="/dev/sda" TYPE="disk" PARTTYPE="" FSTYPE=""' \\
+                'PATH="/dev/sda1" TYPE="part" PARTTYPE="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" FSTYPE="vfat"' \\
+                'PATH="/dev/sdb2" TYPE="part" PARTTYPE="C12A7328-F81F-11D2-BA4B-00A0C93EC93B" FSTYPE="vfat"' \\
+                'PATH="/dev/sdc1" TYPE="part" PARTTYPE="0xef" FSTYPE=""' \\
+                'PATH="/dev/sda2" TYPE="part" PARTTYPE="0x8300" FSTYPE="ext4"'
+            ;;
+        */dev/sdb2) printf '%s\\n' /dev/sdb2 /dev/sdb ;;
+        */dev/sda1) printf '%s\\n' /dev/sda1 /dev/sda ;;
+        */dev/sdc1) printf '%s\\n' /dev/sdc1 /dev/sdc ;;
         *) return 1 ;;
     esac
+}
+findmnt_command=test_findmnt
+lsblk_command=test_lsblk
+count_non_live_efi_partitions /run/miso/bootmnt
+""",
+        environment={
+            "STORAGE_PROBE": str(STORAGE_PROBE),
+            "LIVE_TRANSPORT": live_transport,
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == count
+
+
+def test_efi_probe_follows_a_loopback_iso_to_its_stick() -> None:
+    """An ISO file GRUB booted from a USB stick leaves /dev/loop0 as the live
+    source; the stick holding the file is the medium set aside."""
+    result = run_bash(
+        """
+source "$STORAGE_PROBE"
+test_findmnt() {
+    case "$*" in
+        *--target\\ /run/miso/bootmnt*) printf '%s\\n' /dev/loop0 ;;
+        *--target\\ /run/miso/img_dev/biglinux.iso*) printf '%s\\n' /dev/sdb1 ;;
+        *) return 1 ;;
+    esac
+}
+test_losetup() { printf '%s\\n' /run/miso/img_dev/biglinux.iso; }
+test_lsblk() {
+    case "$*" in
+        *PATH,RM,TRAN\\ /dev/sdb1)
+            printf '%s\\n' 'PATH="/dev/sdb1" RM="1" TRAN=""' \\
+                'PATH="/dev/sdb" RM="1" TRAN="usb"'
+            ;;
+        *PATH,RM,TRAN\\ /dev/loop0)
+            printf '%s\\n' 'PATH="/dev/loop0" RM="0" TRAN=""'
+            ;;
+        *PATH,TYPE,PARTTYPE,FSTYPE*)
+            printf '%s\\n' 'PATH="/dev/sdb2" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat"'
+            ;;
+        */dev/sdb2) printf '%s\\n' /dev/sdb2 /dev/sdb ;;
+        *) return 1 ;;
+    esac
+}
+fat_holds_efi_directory() { return 0; }
+findmnt_command=test_findmnt
+losetup_command=test_losetup
+lsblk_command=test_lsblk
+count_non_live_efi_partitions /run/miso/bootmnt
+""",
+        environment={"STORAGE_PROBE": str(STORAGE_PROBE)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "0"
+
+
+def test_efi_probe_counts_fat_partitions_that_hold_efi() -> None:
+    """A FAT partition of another type counts when it holds \\EFI, on another
+    USB stick too; the external live medium's own is never opened."""
+    result = run_bash(
+        """
+source "$STORAGE_PROBE"
+test_findmnt() { printf '%s\\n' /dev/sdb1; }
+test_lsblk() {
+    case "$*" in
+        *PATH,RM,TRAN*)
+            printf '%s\\n' 'PATH="/dev/sdb1" RM="1" TRAN=""' \\
+                'PATH="/dev/sdb" RM="1" TRAN="usb"'
+            ;;
+        *PATH,TYPE,PARTTYPE,FSTYPE*)
+            printf '%s\\n' \\
+                'PATH="/dev/sda1" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat"' \\
+                'PATH="/dev/sda2" TYPE="part" PARTTYPE="" FSTYPE="vfat"' \\
+                'PATH="/dev/sdb2" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat"' \\
+                'PATH="/dev/sde1" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat"' \\
+                'PATH="/dev/sdd" TYPE="disk" PARTTYPE="" FSTYPE="vfat"' \\
+                'PATH="/dev/sda3" TYPE="part" PARTTYPE="0x83" FSTYPE="ext4"'
+            ;;
+        */dev/sdb2) printf '%s\\n' /dev/sdb2 /dev/sdb ;;
+        */dev/sde1) printf '%s\\n' /dev/sde1 /dev/sde ;;
+        */dev/sda*) printf '%s\\n' "${*##* }" /dev/sda ;;
+        *) return 1 ;;
+    esac
+}
+fat_holds_efi_directory() {
+    printf 'opened %s\\n' "$1" >&2
+    [[ $1 == /dev/sda1 || $1 == /dev/sde1 ]]
 }
 findmnt_command=test_findmnt
 lsblk_command=test_lsblk
@@ -607,45 +705,14 @@ count_non_live_efi_partitions /run/miso/bootmnt
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "2"
-
-
-def test_efi_probe_counts_fat_partitions_that_hold_efi() -> None:
-    """A FAT partition of another type counts when it holds \\EFI; the live
-    medium's own is never opened."""
-    result = run_bash(
-        """
-source "$STORAGE_PROBE"
-test_findmnt() { printf '%s\\n' /dev/sdb1; }
-test_lsblk() {
-    case "$*" in
-        *PATH,TYPE,PARTTYPE,FSTYPE,HOTPLUG*)
-            printf '%s\\n' \\
-                'PATH="/dev/sda1" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat" HOTPLUG="0"' \\
-                'PATH="/dev/sda2" TYPE="part" PARTTYPE="" FSTYPE="vfat" HOTPLUG="0"' \\
-                'PATH="/dev/sdb2" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat" HOTPLUG="0"' \\
-                'PATH="/dev/sde1" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat" HOTPLUG="1"' \\
-                'PATH="/dev/sdd" TYPE="disk" PARTTYPE="" FSTYPE="vfat" HOTPLUG="0"' \\
-                'PATH="/dev/sda3" TYPE="part" PARTTYPE="0x83" FSTYPE="ext4" HOTPLUG="0"'
-            ;;
-        */dev/sdb1) printf '%s\\n' /dev/sdb1 /dev/sdb ;;
-        */dev/sdb2) printf '%s\\n' /dev/sdb2 /dev/sdb ;;
-        */dev/sda*) printf '%s\\n' "${*##* }" /dev/sda ;;
-        *) return 1 ;;
-    esac
-}
-fat_holds_efi_directory() {
-    printf 'opened %s\\n' "$1" >&2
-    [[ $1 == /dev/sda1 ]]
-}
-findmnt_command=test_findmnt
-lsblk_command=test_lsblk
-count_non_live_efi_partitions /run/miso/bootmnt
-""",
-        environment={"STORAGE_PROBE": str(STORAGE_PROBE)},
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "1"
-    assert result.stderr.split() == ["opened", "/dev/sda1", "opened", "/dev/sda2"]
+    assert result.stderr.split() == [
+        "opened",
+        "/dev/sda1",
+        "opened",
+        "/dev/sda2",
+        "opened",
+        "/dev/sde1",
+    ]
 
 
 def test_mounted_fat_is_judged_by_its_mounts(tmp_path: Path) -> None:

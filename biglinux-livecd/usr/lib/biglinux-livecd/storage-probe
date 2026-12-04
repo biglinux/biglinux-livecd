@@ -2,35 +2,52 @@
 
 findmnt_command=${findmnt_command:-/usr/bin/findmnt}
 lsblk_command=${lsblk_command:-/usr/bin/lsblk}
+losetup_command=${losetup_command:-/usr/bin/losetup}
 
 count_non_live_efi_partitions() {
 	local live_mount=$1
-	local live_source live_ancestry candidate_rows
+	local live_source backing_file live_ancestry candidate_rows
 	local row partition_path partition_type is_esp candidate_ancestry ancestor_path
-	local is_live_partition count=0
+	local is_live_partition live_is_external=0 count=0
 	local -A live_device_paths=()
 
-	live_source=$("$findmnt_command" --noheadings --raw --output SOURCE --target "$live_mount" 2>/dev/null | head -n 1) || return 1
+	live_source=$("$findmnt_command" --noheadings --raw --nofsroot --output SOURCE --target "$live_mount") || return 1
+	if [[ $live_source == /dev/loop* ]]; then
+		# An ISO file GRUB booted through loopback: the medium is the device
+		# that holds the file.
+		backing_file=$("$losetup_command" --noheadings --output BACK-FILE -- "$live_source") || return 1
+		live_source=$("$findmnt_command" --noheadings --raw --nofsroot --output SOURCE --target "$backing_file") || return 1
+	fi
 	if [[ $live_source == /dev/* ]]; then
 		live_source=$(readlink -f -- "$live_source") || return 1
-		live_ancestry=$("$lsblk_command" --inverse --paths --noheadings --raw --output PATH "$live_source") || return 1
-		while IFS= read -r ancestor_path; do
-			[[ -n $ancestor_path ]] && live_device_paths[$ancestor_path]=1
+		live_ancestry=$("$lsblk_command" --inverse --paths --noheadings --pairs --output PATH,RM,TRAN "$live_source") || return 1
+		while IFS= read -r row; do
+			[[ $row =~ ^PATH=\"([^\"]+)\"\ RM=\"([01])\"\ TRAN=\"([^\"]*)\"$ ]] || continue
+			live_device_paths[${BASH_REMATCH[1]}]=1
+			# The transport names a USB hard disk, which reports RM=0. Not
+			# HOTPLUG, which marks internal SATA disks on hot-plug ports, nor
+			# mmc, which soldered eMMC reports too.
+			if [[ ${BASH_REMATCH[2]} == 1 || ${BASH_REMATCH[3]} == @(usb|ieee1394) ]]; then
+				live_is_external=1
+			fi
 		done <<<"$live_ancestry"
 	fi
+	# The medium the live system booted from is set aside only when it is
+	# external, as a USB stick: its EFI partition is the image's own. An
+	# internal disk the live system booted from can hold the systems this
+	# installation has to match, and is looked at like any other.
+	((live_is_external == 1)) || live_device_paths=()
 
 	# Pairs, since a blank PARTTYPE (an incomplete udev record) would shift the
 	# fields of raw output.
-	candidate_rows=$("$lsblk_command" --paths --noheadings --pairs --output PATH,TYPE,PARTTYPE,FSTYPE,HOTPLUG) || return 1
+	candidate_rows=$("$lsblk_command" --paths --noheadings --pairs --output PATH,TYPE,PARTTYPE,FSTYPE) || return 1
 	while IFS= read -r row; do
-		[[ $row =~ ^PATH=\"([^\"]*)\"\ TYPE=\"part\"\ PARTTYPE=\"([^\"]*)\"\ FSTYPE=\"([^\"]*)\"\ HOTPLUG=\"([01])\"$ ]] || continue
+		[[ $row =~ ^PATH=\"([^\"]*)\"\ TYPE=\"part\"\ PARTTYPE=\"([^\"]*)\"\ FSTYPE=\"([^\"]*)\"$ ]] || continue
 		partition_path=${BASH_REMATCH[1]}
 		partition_type=${BASH_REMATCH[2],,}
 		is_esp=0
 		[[ $partition_type == c12a7328-f81f-11d2-ba4b-00a0c93ec93b || $partition_type == 0xef ]] && is_esp=1
-		# A FAT partition of another type is looked into only on a fixed disk: a
-		# Windows install stick is FAT with \EFI too, and is no installed system.
-		[[ $is_esp == 1 || (${BASH_REMATCH[3]} == vfat && ${BASH_REMATCH[4]} == 0) ]] || continue
+		[[ $is_esp == 1 || ${BASH_REMATCH[3]} == vfat ]] || continue
 		candidate_ancestry=$("$lsblk_command" --inverse --paths --noheadings --raw --output PATH "$partition_path") || return 1
 		is_live_partition=0
 		while IFS= read -r ancestor_path; do
