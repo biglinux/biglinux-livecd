@@ -255,11 +255,9 @@ _detect_multi_gpu() {
 #
 #   * The Wayland wizard runs on a private session bus (dbus-run-session, so
 #     its kwin cannot fight the Plasma session that follows over org.kde.KWin).
-#     /usr/share/dbus-1/services/org.a11y.Bus.service names a systemd unit,
-#     which the private daemon cannot reach, so it falls back to Exec= and
-#     starts a second launcher on the session's socket path. The wizard and the
-#     services that bus activates are given the session's address instead, so
-#     nothing asks for it there.
+#     Started there, org.a11y.Bus would be a second launcher on the session's
+#     socket path, so that bus refuses it (wizard-bus.conf) and the wizard and
+#     the services the bus starts are given the session's address instead.
 #-------------------------------------------------------------------------------
 # Variables handed to the wizard's process only, never exported: this script
 # execs the desktop session once the wizard is done.
@@ -279,10 +277,9 @@ _enable_accessibility() {
 	#
 	# The Wayland wizard runs on a private session bus (dbus-run-session, so its
 	# kwin cannot fight the Plasma session that follows over org.kde.KWin) and
-	# org.a11y.Bus.service delegates activation to the user's systemd manager,
-	# which is attached to the real bus - so asking for org.a11y.Bus from inside
-	# the private bus yields nothing. Starting a launcher inside that private bus
-	# is worse than it looks: the wizard would get an accessibility bus of its
+	# that bus refuses to start org.a11y.Bus (wizard-bus.conf), so asking it
+	# yields nothing. Starting a launcher inside that private bus would be
+	# worse than it looks: the wizard would get an accessibility bus of its
 	# own that nothing else in the session can reach, including the Orca the user
 	# may start. So the address is resolved here and handed to the wizard's own
 	# process, and deliberately NOT exported: this function runs in the shell
@@ -307,11 +304,12 @@ _enable_accessibility() {
 	_log "WARNING - No accessibility bus available; the wizard will not be readable"
 }
 
-# Puts the session's accessibility bus back after the wizard.
+# Puts the session's accessibility bus back after the wizard, should it have
+# lost its socket.
 #
 # at-spi-bus-launcher unlinks $XDG_RUNTIME_DIR/at-spi/bus before binding its
-# own, so the launcher that D-Bus activates inside the wizard's private session
-# replaces the session's socket - and takes it away when that bus ends. The
+# own, so a launcher started inside the wizard's private session would replace
+# the session's socket - and take it away when that bus ends. The
 # launcher on the real bus survives and keeps answering GetAddress with the
 # path it created, which no longer exists, so every application started
 # afterwards fails with "Failed to connect to socket
@@ -347,8 +345,9 @@ _restore_accessibility_bus() {
 # variables go to the bus daemon itself, which hands them to the services it
 # activates: a service started without AT_SPI_BUS_ADDRESS asks the private bus
 # for org.a11y.Bus, and the launcher it activates rebinds the session's socket,
-# so the wizard and Orca end up on different buses. The bus refuses to start
-# that launcher at all (wizard-bus.conf): services it starts still ask for it.
+# so the wizard and Orca end up on different buses. Something there still
+# asks for it despite the address, so wizard-bus.conf makes that bus refuse to
+# start a launcher.
 _run_on_wizard_bus() {
 	local -a assignments=()
 	while [[ $1 == *=* ]]; do
