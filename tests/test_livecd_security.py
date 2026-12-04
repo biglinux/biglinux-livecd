@@ -306,39 +306,48 @@ def test_startbiglive_passes_wizard_as_single_kwin_session(tmp_path: Path) -> No
     end = source.index("\n# Start mutter compositor", start)
     function = source[start:end]
     capture = tmp_path / "kwin-arguments"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # An executable, as the real one: the bus daemon it starts has to receive
+    # the accessibility address in its own environment, which a shell function
+    # standing in for it would never show.
+    make_stub(
+        bin_dir,
+        "dbus-run-session",
+        'printf "%s\\0" "$@" >"$CAPTURE"\n'
+        'printf "%s" "${AT_SPI_BUS_ADDRESS-}" >"$CAPTURE.address"\nsleep 0.2\n',
+    )
     result = run_bash(
         f"""
 _log() {{ :; }}
 gsettings() {{ :; }}
+gdbus() {{ printf "%s\\n" "('unix:path=/run/user/1000/at-spi/bus',)"; }}
 _detect_multi_gpu() {{
     is_multi_gpu=0
     primary_card=
     has_nvidia_proprietary=0
 }}
 sleep() {{ :; }}
-dbus-run-session() {{
-    printf '%s\\0' "$@" >"$CAPTURE"
-    command sleep 0.2
-}}
 {function}
 _start_kwin_wizard
 """,
-        environment={"CAPTURE": str(capture)},
+        environment={
+            "CAPTURE": str(capture),
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "AT_SPI_BUS_ADDRESS": "",
+        },
     )
     assert result.returncode == 0, result.stderr
+    # Services the private bus starts take the daemon's environment: without
+    # the address there, a portal starts an accessibility bus of its own.
+    assert (
+        tmp_path / "kwin-arguments.address"
+    ).read_text() == "unix:path=/run/user/1000/at-spi/bus"
+    # The wizard command has to stay a single argument, or kwin takes "main.py"
+    # for one of its own options.
     arguments = capture.read_bytes().split(b"\0")[:-1]
-    # The wizard runs on a private session bus, so the captured arguments start
-    # with dbus-run-session's own "--" and the "env" that carries any forced
-    # variables. What matters here is what comes after: the wizard command has
-    # to stay a single argument, or kwin takes "main.py" for one of its own
-    # options.
-    # dbus-run-session's own arguments come first, then "env" and whatever the
-    # wizard's environment carries; the command follows.
-    assert arguments[:2] == [b"--", b"env"], arguments
-    command = arguments[2:]
-    while command and b"=" in command[0]:
-        command = command[1:]
-    assert command == [
+    assert arguments == [
+        b"--",
         b"kwin_wayland",
         b"--drm",
         b"--no-lockscreen",
