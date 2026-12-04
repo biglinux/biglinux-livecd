@@ -6,7 +6,7 @@ lsblk_command=${lsblk_command:-/usr/bin/lsblk}
 count_non_live_efi_partitions() {
 	local live_mount=$1
 	local live_source live_ancestry candidate_rows
-	local partition_path partition_type candidate_ancestry ancestor_path
+	local row partition_path partition_type is_esp candidate_ancestry ancestor_path
 	local is_live_partition count=0
 	local -A live_device_paths=()
 
@@ -19,10 +19,18 @@ count_non_live_efi_partitions() {
 		done <<<"$live_ancestry"
 	fi
 
-	candidate_rows=$("$lsblk_command" --paths --noheadings --raw --output PATH,PARTTYPE) || return 1
-	while read -r partition_path partition_type; do
-		partition_type=${partition_type,,}
-		[[ $partition_type == c12a7328-f81f-11d2-ba4b-00a0c93ec93b || $partition_type == 0xef ]] || continue
+	# Pairs, since a blank PARTTYPE (an incomplete udev record) would shift the
+	# fields of raw output.
+	candidate_rows=$("$lsblk_command" --paths --noheadings --pairs --output PATH,TYPE,PARTTYPE,FSTYPE,HOTPLUG) || return 1
+	while IFS= read -r row; do
+		[[ $row =~ ^PATH=\"([^\"]*)\"\ TYPE=\"part\"\ PARTTYPE=\"([^\"]*)\"\ FSTYPE=\"([^\"]*)\"\ HOTPLUG=\"([01])\"$ ]] || continue
+		partition_path=${BASH_REMATCH[1]}
+		partition_type=${BASH_REMATCH[2],,}
+		is_esp=0
+		[[ $partition_type == c12a7328-f81f-11d2-ba4b-00a0c93ec93b || $partition_type == 0xef ]] && is_esp=1
+		# A FAT partition of another type is looked into only on a fixed disk: a
+		# Windows install stick is FAT with \EFI too, and is no installed system.
+		[[ $is_esp == 1 || (${BASH_REMATCH[3]} == vfat && ${BASH_REMATCH[4]} == 0) ]] || continue
 		candidate_ancestry=$("$lsblk_command" --inverse --paths --noheadings --raw --output PATH "$partition_path") || return 1
 		is_live_partition=0
 		while IFS= read -r ancestor_path; do
@@ -31,7 +39,41 @@ count_non_live_efi_partitions() {
 				break
 			fi
 		done <<<"$candidate_ancestry"
-		((is_live_partition == 1)) || count=$((count + 1))
+		((is_live_partition == 0)) || continue
+		if [[ $is_esp == 1 ]] || fat_holds_efi_directory "$partition_path"; then
+			count=$((count + 1))
+		fi
 	done <<<"$candidate_rows"
 	printf '%s\n' "$count"
+}
+
+# A FAT partition of another type that holds \EFI is still where a system
+# boots from: firmware reads any FAT partition on an MBR disk, and some tools
+# leave the ESP typed as basic data. A partition mounted already cannot be
+# mounted again read-only, so its mounts are looked at: the volume root, or a
+# subtree that is \EFI itself. Otherwise it is mounted read-only in a mount
+# namespace of its own, which takes the mount away with it even if something
+# holds it open. A FAT volume that cannot be mounted is not one a system boots from.
+fat_holds_efi_directory() {
+	local partition_path=$1 line fs_root target mount_point found=1
+	while IFS= read -r line; do
+		[[ $line =~ ^FSROOT=\"(.*)\"\ TARGET=\"(.*)\"$ ]] || continue
+		printf -v fs_root '%b' "${BASH_REMATCH[1]}"
+		printf -v target '%b' "${BASH_REMATCH[2]}"
+		if [[ $fs_root == / ]]; then
+			[[ -d $target/EFI ]]
+			return
+		fi
+		[[ ${fs_root,,} == /efi || ${fs_root,,} == /efi/* ]] && return 0
+	done < <("$findmnt_command" --noheadings --pairs --output FSROOT,TARGET --source "$partition_path" 2>/dev/null)
+
+	mount_point=$(mktemp -d) || return 1
+	# shellcheck disable=SC2016 # expanded by the inner shell
+	if unshare --mount -- sh -c \
+		'mount -o ro,nosuid,nodev,noexec -t vfat -- "$1" "$2" 2>/dev/null && [ -d "$2/EFI" ]' \
+		sh "$partition_path" "$mount_point"; then
+		found=0
+	fi
+	rmdir -- "$mount_point"
+	return "$found"
 }

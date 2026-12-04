@@ -584,12 +584,13 @@ source "$STORAGE_PROBE"
 test_findmnt() { printf '%s\n' /dev/sdb1; }
 test_lsblk() {
     case "$*" in
-        *PATH,PARTTYPE*)
+        *PATH,TYPE,PARTTYPE,FSTYPE,HOTPLUG*)
             printf '%s\n' \
-                '/dev/sda1 c12a7328-f81f-11d2-ba4b-00a0c93ec93b' \
-                '/dev/sdb2 C12A7328-F81F-11D2-BA4B-00A0C93EC93B' \
-                '/dev/sdc1 0xef' \
-                '/dev/sda2 0x8300'
+                'PATH="/dev/sda" TYPE="disk" PARTTYPE="" FSTYPE="" HOTPLUG="0"' \
+                'PATH="/dev/sda1" TYPE="part" PARTTYPE="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" FSTYPE="vfat" HOTPLUG="0"' \
+                'PATH="/dev/sdb2" TYPE="part" PARTTYPE="C12A7328-F81F-11D2-BA4B-00A0C93EC93B" FSTYPE="vfat" HOTPLUG="0"' \
+                'PATH="/dev/sdc1" TYPE="part" PARTTYPE="0xef" FSTYPE="" HOTPLUG="0"' \
+                'PATH="/dev/sda2" TYPE="part" PARTTYPE="0x8300" FSTYPE="ext4" HOTPLUG="0"'
             ;;
         */dev/sdb1) printf '%s\n' /dev/sdb1 /dev/sdb ;;
         */dev/sdb2) printf '%s\n' /dev/sdb2 /dev/sdb ;;
@@ -606,6 +607,73 @@ count_non_live_efi_partitions /run/miso/bootmnt
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "2"
+
+
+def test_efi_probe_counts_fat_partitions_that_hold_efi() -> None:
+    """A FAT partition of another type counts when it holds \\EFI; the live
+    medium's own is never opened."""
+    result = run_bash(
+        """
+source "$STORAGE_PROBE"
+test_findmnt() { printf '%s\\n' /dev/sdb1; }
+test_lsblk() {
+    case "$*" in
+        *PATH,TYPE,PARTTYPE,FSTYPE,HOTPLUG*)
+            printf '%s\\n' \\
+                'PATH="/dev/sda1" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat" HOTPLUG="0"' \\
+                'PATH="/dev/sda2" TYPE="part" PARTTYPE="" FSTYPE="vfat" HOTPLUG="0"' \\
+                'PATH="/dev/sdb2" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat" HOTPLUG="0"' \\
+                'PATH="/dev/sde1" TYPE="part" PARTTYPE="0xc" FSTYPE="vfat" HOTPLUG="1"' \\
+                'PATH="/dev/sdd" TYPE="disk" PARTTYPE="" FSTYPE="vfat" HOTPLUG="0"' \\
+                'PATH="/dev/sda3" TYPE="part" PARTTYPE="0x83" FSTYPE="ext4" HOTPLUG="0"'
+            ;;
+        */dev/sdb1) printf '%s\\n' /dev/sdb1 /dev/sdb ;;
+        */dev/sdb2) printf '%s\\n' /dev/sdb2 /dev/sdb ;;
+        */dev/sda*) printf '%s\\n' "${*##* }" /dev/sda ;;
+        *) return 1 ;;
+    esac
+}
+fat_holds_efi_directory() {
+    printf 'opened %s\\n' "$1" >&2
+    [[ $1 == /dev/sda1 ]]
+}
+findmnt_command=test_findmnt
+lsblk_command=test_lsblk
+count_non_live_efi_partitions /run/miso/bootmnt
+""",
+        environment={"STORAGE_PROBE": str(STORAGE_PROBE)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "1"
+    assert result.stderr.split() == ["opened", "/dev/sda1", "opened", "/dev/sda2"]
+
+
+def test_mounted_fat_is_judged_by_its_mounts(tmp_path: Path) -> None:
+    """Guards: a mounted partition is read through its own mounts, escaped
+    targets included, since it cannot be mounted again read-only."""
+    volume = tmp_path / 'a b"c'
+    (volume / "EFI").mkdir(parents=True)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    result = run_bash(
+        r"""
+source "$STORAGE_PROBE"
+test_findmnt() {
+    case "$*" in
+        *sda1) printf 'FSROOT="/" TARGET="%s/a\x20b\x22c"\n' "$ROOT" ;;
+        *sda2) printf 'FSROOT="/EFI/Boot" TARGET="/media/x"\n' ;;
+        *sda3) printf 'FSROOT="/" TARGET="%s/plain"\n' "$ROOT" ;;
+    esac
+}
+findmnt_command=test_findmnt
+for partition in /dev/sda1 /dev/sda2 /dev/sda3; do
+    fat_holds_efi_directory "$partition" && echo yes || echo no
+done
+""",
+        environment={"STORAGE_PROBE": str(STORAGE_PROBE), "ROOT": str(tmp_path)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["yes", "yes", "no"]
 
 
 def test_efi_probe_fails_closed_when_device_ancestry_is_unavailable() -> None:
