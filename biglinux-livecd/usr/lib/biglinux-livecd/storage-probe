@@ -72,17 +72,21 @@ count_non_live_efi_partitions() {
 # namespace of its own, which takes the mount away with it even if something
 # holds it open. A FAT volume that cannot be mounted is not one a system boots from.
 fat_holds_efi_directory() {
-	local partition_path=$1 line fs_root target mount_point found=1
+	local partition_path=$1 line fs_root target mount_point root_mounted=0 found=1
 	while IFS= read -r line; do
 		[[ $line =~ ^FSROOT=\"(.*)\"\ TARGET=\"(.*)\"$ ]] || continue
 		printf -v fs_root '%b' "${BASH_REMATCH[1]}"
 		printf -v target '%b' "${BASH_REMATCH[2]}"
+		# A root mount can be covered by another filesystem: any mount that
+		# shows \EFI settles it, and later mounts are still read.
 		if [[ $fs_root == / ]]; then
-			[[ -d $target/EFI ]]
-			return
+			[[ -d $target/EFI ]] && return 0
+			root_mounted=1
 		fi
-		[[ ${fs_root,,} == /efi || ${fs_root,,} == /efi/* ]] && return 0
+		# ASCII letters spelled out: ${,,} folds I to a dotless ı under tr_TR.
+		[[ $fs_root == /[Ee][Ff][Ii] || $fs_root == /[Ee][Ff][Ii]/* ]] && return 0
 	done < <("$findmnt_command" --noheadings --pairs --output FSROOT,TARGET --source "$partition_path" 2>/dev/null)
+	((root_mounted == 0)) || return 1
 
 	mount_point=$(mktemp -d) || return 1
 	# shellcheck disable=SC2016 # expanded by the inner shell

@@ -730,17 +730,18 @@ test_findmnt() {
         *sda1) printf 'FSROOT="/" TARGET="%s/a\x20b\x22c"\n' "$ROOT" ;;
         *sda2) printf 'FSROOT="/EFI/Boot" TARGET="/media/x"\n' ;;
         *sda3) printf 'FSROOT="/" TARGET="%s/plain"\n' "$ROOT" ;;
+        *sda4) printf 'FSROOT="/" TARGET="%s/plain"\nFSROOT="/efi/boot" TARGET="/media/y"\n' "$ROOT" ;;
     esac
 }
 findmnt_command=test_findmnt
-for partition in /dev/sda1 /dev/sda2 /dev/sda3; do
+for partition in /dev/sda1 /dev/sda2 /dev/sda3 /dev/sda4; do
     fat_holds_efi_directory "$partition" && echo yes || echo no
 done
 """,
         environment={"STORAGE_PROBE": str(STORAGE_PROBE), "ROOT": str(tmp_path)},
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == ["yes", "yes", "no"]
+    assert result.stdout.split() == ["yes", "yes", "no", "yes"]
 
 
 def test_efi_probe_fails_closed_when_device_ancestry_is_unavailable() -> None:
