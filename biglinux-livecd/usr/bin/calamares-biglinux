@@ -313,10 +313,14 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 	if ((live_theme_applied == 0)); then
 		if [[ -e /usr/share/biglinux/themes/biglinux/.config/kdeglobals ]]; then
 			cp -f /usr/share/biglinux/themes/biglinux/.config/kdeglobals /root/.config/kdeglobals
-			cp -Rf /usr/share/biglinux/themes/biglinux/.config/Kvantum /root/.config/Kvantum
+			if [[ -d /usr/share/biglinux/themes/biglinux/.config/Kvantum ]]; then
+				cp -Rf /usr/share/biglinux/themes/biglinux/.config/Kvantum /root/.config/Kvantum
+			fi
 		else
 			cp -f /etc/skel/.config/kdeglobals /root/.config/kdeglobals
-			cp -Rf /etc/skel/.config/Kvantum /root/.config/Kvantum
+			if [[ -d /etc/skel/.config/Kvantum ]]; then
+				cp -Rf /etc/skel/.config/Kvantum /root/.config/Kvantum
+			fi
 		fi
 	fi
 

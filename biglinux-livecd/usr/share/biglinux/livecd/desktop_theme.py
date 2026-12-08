@@ -10,6 +10,11 @@ from typing import Protocol
 from user_config import read_text
 
 logger = logging.getLogger(__name__)
+
+KVANTUM_STYLE_PLUGINS = (
+    "/usr/lib/qt6/plugins/styles/libkvantum.so",
+    "/usr/lib/qt/plugins/styles/libkvantum.so",
+)
 GNOME_LIGHT_STYLE_UUID = "light-style@gnome-shell-extensions.gcampax.github.com"
 GNOME_USER_THEME_UUID = "user-theme@gnome-shell-extensions.gcampax.github.com"
 GNOME_KIWI_UUID = "kiwi@kemma"
@@ -323,12 +328,15 @@ def apply_simple_theme(host: ThemeHost, theme: str) -> bool:
     )
 
     home = os.path.expanduser("~")
-    kvantum_theme = "BigAdwaitaRoundGtkDark" if dark else "BigAdwaitaRoundGtk"
-    if not host._write_user_config_file(
-        os.path.join(home, ".config", "Kvantum", "kvantum.kvconfig"),
-        f"[General]\ntheme={kvantum_theme}\n",
-    ):
-        return False
+    # Images on the Big style have no Kvantum; its theme file would only be
+    # left behind for nothing to read.
+    if any(os.path.exists(plugin) for plugin in KVANTUM_STYLE_PLUGINS):
+        kvantum_theme = "BigAdwaitaRoundGtkDark" if dark else "BigAdwaitaRoundGtk"
+        if not host._write_user_config_file(
+            os.path.join(home, ".config", "Kvantum", "kvantum.kvconfig"),
+            f"[General]\ntheme={kvantum_theme}\n",
+        ):
+            return False
     source_name = "biglinux-dark" if dark else "biglinux"
     kdeglobals_source = f"/usr/share/sync-kde-and-gtk-places/{source_name}"
     if os.path.isfile(kdeglobals_source):
