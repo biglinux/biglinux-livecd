@@ -298,6 +298,7 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 	# it.
 	rm -rf -- /root/.config/Kvantum
 	live_theme_applied=0
+	kvantum_source=
 	live_kdeglobals=$user_home/.config/kdeglobals
 	live_kvantum=$user_home/.config/Kvantum
 	if [[ -f $live_kdeglobals && ! -L $live_kdeglobals ]] &&
@@ -306,18 +307,25 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 			live_theme_applied=1
 			if [[ -d $live_kvantum && ! -L $live_kvantum ]] &&
 				[[ $(stat -c '%u' -- "$live_kvantum") == "$user_id" ]]; then
-				cp -Rf -- "$live_kvantum" /root/.config/Kvantum
+				kvantum_source=$live_kvantum
 			fi
 		fi
 	fi
 	if ((live_theme_applied == 0)); then
 		if [[ -e /usr/share/biglinux/themes/biglinux/.config/kdeglobals ]]; then
 			cp -f /usr/share/biglinux/themes/biglinux/.config/kdeglobals /root/.config/kdeglobals
-			cp -Rf /usr/share/biglinux/themes/biglinux/.config/Kvantum /root/.config/Kvantum
+			kvantum_source=/usr/share/biglinux/themes/biglinux/.config/Kvantum
 		else
 			cp -f /etc/skel/.config/kdeglobals /root/.config/kdeglobals
-			cp -Rf /etc/skel/.config/Kvantum /root/.config/Kvantum
+			kvantum_source=/etc/skel/.config/Kvantum
 		fi
+	fi
+	# A Kvantum theme is read only where its Qt style plugin is installed, the
+	# test the wizard makes too; big-skel ships the directory on images on the
+	# Big style as well.
+	if [[ -n $kvantum_source && -d $kvantum_source ]] &&
+		[[ -e /usr/lib/qt6/plugins/styles/libkvantum.so || -e /usr/lib/qt/plugins/styles/libkvantum.so ]]; then
+		cp -Rf -- "$kvantum_source" /root/.config/Kvantum
 	fi
 
 	# The KDE platform theme already applies the widgetStyle of the kdeglobals
