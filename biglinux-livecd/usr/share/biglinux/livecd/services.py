@@ -413,6 +413,17 @@ class SystemService:
         logger.info("Finalizing setup...")
 
         self._finalize_display_profile(config.enable_enhanced_contrast)
+        # The portals the wizard started speak to its compositor and abort when
+        # it goes away; the desktop session starts its own.
+        self._run_command(
+            [
+                "systemctl",
+                "--user",
+                "stop",
+                "*xdg-desktop-portal*.service",
+            ],
+            wait_for_completion=True,
+        )
         self._run_command(["killall", "kwin_wayland"])
 
     def _finalize_display_profile(self, is_enabled: bool) -> None:
@@ -421,7 +432,13 @@ class SystemService:
             self._write_live_state_file(self.display_profile_state_file, "enabled")
         else:
             self._remove_live_state_file(self.display_profile_state_file)
-        self._run_command(["/usr/bin/icc_profile_apply", action], as_root=False)
+        # Before the wizard's KWin is killed: kscreen-doctor, which the script
+        # runs, aborts when its compositor goes away under it.
+        self._run_command(
+            ["/usr/bin/icc_profile_apply", action],
+            as_root=False,
+            wait_for_completion=True,
+        )
 
     def get_desktop_image_path(self, layout_name: str) -> str:
         if self.get_desktop_environment() == "GNOME":

@@ -2,27 +2,52 @@
 
 findmnt_command=${findmnt_command:-/usr/bin/findmnt}
 lsblk_command=${lsblk_command:-/usr/bin/lsblk}
+losetup_command=${losetup_command:-/usr/bin/losetup}
 
 count_non_live_efi_partitions() {
 	local live_mount=$1
-	local live_source live_ancestry candidate_rows
-	local partition_path partition_type candidate_ancestry ancestor_path
-	local is_live_partition count=0
+	local live_source backing_file live_ancestry candidate_rows
+	local row partition_path partition_type is_esp candidate_ancestry ancestor_path
+	local is_live_partition live_is_external=0 count=0
 	local -A live_device_paths=()
 
-	live_source=$("$findmnt_command" --noheadings --raw --output SOURCE --target "$live_mount" 2>/dev/null | head -n 1) || return 1
+	live_source=$("$findmnt_command" --noheadings --raw --nofsroot --output SOURCE --target "$live_mount") || return 1
+	if [[ $live_source == /dev/loop* ]]; then
+		# An ISO file GRUB booted through loopback: the medium is the device
+		# that holds the file.
+		backing_file=$("$losetup_command" --noheadings --output BACK-FILE -- "$live_source") || return 1
+		live_source=$("$findmnt_command" --noheadings --raw --nofsroot --output SOURCE --target "$backing_file") || return 1
+	fi
 	if [[ $live_source == /dev/* ]]; then
 		live_source=$(readlink -f -- "$live_source") || return 1
-		live_ancestry=$("$lsblk_command" --inverse --paths --noheadings --raw --output PATH "$live_source") || return 1
-		while IFS= read -r ancestor_path; do
-			[[ -n $ancestor_path ]] && live_device_paths[$ancestor_path]=1
+		live_ancestry=$("$lsblk_command" --inverse --paths --noheadings --pairs --output PATH,RM,TRAN "$live_source") || return 1
+		while IFS= read -r row; do
+			[[ $row =~ ^PATH=\"([^\"]+)\"\ RM=\"([01])\"\ TRAN=\"([^\"]*)\"$ ]] || continue
+			live_device_paths[${BASH_REMATCH[1]}]=1
+			# The transport names a USB hard disk, which reports RM=0. Not
+			# HOTPLUG, which marks internal SATA disks on hot-plug ports, nor
+			# mmc, which soldered eMMC reports too.
+			if [[ ${BASH_REMATCH[2]} == 1 || ${BASH_REMATCH[3]} == @(usb|ieee1394) ]]; then
+				live_is_external=1
+			fi
 		done <<<"$live_ancestry"
 	fi
+	# The medium the live system booted from is set aside only when it is
+	# external, as a USB stick: its EFI partition is the image's own. An
+	# internal disk the live system booted from can hold the systems this
+	# installation has to match, and is looked at like any other.
+	((live_is_external == 1)) || live_device_paths=()
 
-	candidate_rows=$("$lsblk_command" --paths --noheadings --raw --output PATH,PARTTYPE) || return 1
-	while read -r partition_path partition_type; do
-		partition_type=${partition_type,,}
-		[[ $partition_type == c12a7328-f81f-11d2-ba4b-00a0c93ec93b || $partition_type == 0xef ]] || continue
+	# Pairs, since a blank PARTTYPE (an incomplete udev record) would shift the
+	# fields of raw output.
+	candidate_rows=$("$lsblk_command" --paths --noheadings --pairs --output PATH,TYPE,PARTTYPE,FSTYPE) || return 1
+	while IFS= read -r row; do
+		[[ $row =~ ^PATH=\"([^\"]*)\"\ TYPE=\"part\"\ PARTTYPE=\"([^\"]*)\"\ FSTYPE=\"([^\"]*)\"$ ]] || continue
+		partition_path=${BASH_REMATCH[1]}
+		partition_type=${BASH_REMATCH[2],,}
+		is_esp=0
+		[[ $partition_type == c12a7328-f81f-11d2-ba4b-00a0c93ec93b || $partition_type == 0xef ]] && is_esp=1
+		[[ $is_esp == 1 || ${BASH_REMATCH[3]} == vfat ]] || continue
 		candidate_ancestry=$("$lsblk_command" --inverse --paths --noheadings --raw --output PATH "$partition_path") || return 1
 		is_live_partition=0
 		while IFS= read -r ancestor_path; do
@@ -31,7 +56,45 @@ count_non_live_efi_partitions() {
 				break
 			fi
 		done <<<"$candidate_ancestry"
-		((is_live_partition == 1)) || count=$((count + 1))
+		((is_live_partition == 0)) || continue
+		if [[ $is_esp == 1 ]] || fat_holds_efi_directory "$partition_path"; then
+			count=$((count + 1))
+		fi
 	done <<<"$candidate_rows"
 	printf '%s\n' "$count"
+}
+
+# A FAT partition of another type that holds \EFI is still where a system
+# boots from: firmware reads any FAT partition on an MBR disk, and some tools
+# leave the ESP typed as basic data. A partition mounted already cannot be
+# mounted again read-only, so its mounts are looked at: the volume root, or a
+# subtree that is \EFI itself. Otherwise it is mounted read-only in a mount
+# namespace of its own, which takes the mount away with it even if something
+# holds it open. A FAT volume that cannot be mounted is not one a system boots from.
+fat_holds_efi_directory() {
+	local partition_path=$1 line fs_root target mount_point root_mounted=0 found=1
+	while IFS= read -r line; do
+		[[ $line =~ ^FSROOT=\"(.*)\"\ TARGET=\"(.*)\"$ ]] || continue
+		printf -v fs_root '%b' "${BASH_REMATCH[1]}"
+		printf -v target '%b' "${BASH_REMATCH[2]}"
+		# A root mount can be covered by another filesystem: any mount that
+		# shows \EFI settles it, and later mounts are still read.
+		if [[ $fs_root == / ]]; then
+			[[ -d $target/EFI ]] && return 0
+			root_mounted=1
+		fi
+		# ASCII letters spelled out: ${,,} folds I to a dotless ı under tr_TR.
+		[[ $fs_root == /[Ee][Ff][Ii] || $fs_root == /[Ee][Ff][Ii]/* ]] && return 0
+	done < <("$findmnt_command" --noheadings --pairs --output FSROOT,TARGET --source "$partition_path" 2>/dev/null)
+	((root_mounted == 0)) || return 1
+
+	mount_point=$(mktemp -d) || return 1
+	# shellcheck disable=SC2016 # expanded by the inner shell
+	if unshare --mount -- sh -c \
+		'mount -o ro,nosuid,nodev,noexec -t vfat -- "$1" "$2" 2>/dev/null && [ -d "$2/EFI" ]' \
+		sh "$partition_path" "$mount_point"; then
+		found=0
+	fi
+	rmdir -- "$mount_point"
+	return "$found"
 }

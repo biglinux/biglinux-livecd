@@ -392,9 +392,11 @@ def test_every_branding_input_has_an_accessible_name() -> None:
                 depth += {"{": 1, "}": -1}.get(text[end], 0)
                 if depth == 0:
                     break
-            if "Accessible.name" not in text[match.end():end]:
+            if "Accessible.name" not in text[match.end() : end]:
                 line = text.count("\n", 0, match.start()) + 1
-                unnamed.append(f"{source.relative_to(profiles)}:{line} {match.group(1)}")
+                unnamed.append(
+                    f"{source.relative_to(profiles)}:{line} {match.group(1)}"
+                )
     assert unnamed == []
 
 
@@ -482,10 +484,14 @@ def test_launcher_preserves_mhwd_configuration_and_skips_free_driver_job() -> No
 @pytest.mark.parametrize("profile_name", ["bigcommunity", "biglinux"])
 def test_profile_installs_drivers_with_big_driver_manager_cli(profile_name) -> None:
     profile = (
-        REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles" / profile_name
+        REPOSITORY
+        / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+        / profile_name
     )
     settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
-    steps = [step for phase in settings["sequence"] for s in phase.values() for step in s]
+    steps = [
+        step for phase in settings["sequence"] for s in phase.values() for step in s
+    ]
 
     assert "mhwdcfg" not in steps
     assert not (profile / "modules/mhwdcfg.conf").exists()
@@ -511,7 +517,9 @@ def test_xivastudio_still_installs_drivers_with_mhwd() -> None:
         REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles/xivastudio"
     )
     settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
-    steps = [step for phase in settings["sequence"] for s in phase.values() for step in s]
+    steps = [
+        step for phase in settings["sequence"] for s in phase.values() for step in s
+    ]
     assert "mhwdcfg" in steps
     assert (profile / "modules/mhwdcfg.conf").is_file()
 
@@ -521,7 +529,7 @@ def test_launcher_accepts_profiles_without_mhwdcfg() -> None:
         encoding="utf-8"
     )
 
-    assert '[[ -e $temporary_directory/modules/mhwdcfg.conf ]] &&' in launcher
+    assert "[[ -e $temporary_directory/modules/mhwdcfg.conf ]] &&" in launcher
 
 
 def test_profiles_use_supported_password_requirement() -> None:
@@ -739,6 +747,18 @@ def test_every_module_named_in_a_sequence_exists() -> None:
                     assert module in available, f"{settings_file}: no module {module}"
 
 
+def test_profiles_share_one_branding_catalog() -> None:
+    """Guards: regression: a translation added to one profile only.
+
+    The installer refuses links inside a profile, so BigCommunity carries a
+    copy of the BigLinux catalog instead of pointing at it.
+    """
+    branding = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+    shared = (branding / "biglinux/branding/biglinux/i18n.js").read_bytes()
+    copy = (branding / "bigcommunity/branding/bigcommunity/i18n.js").read_bytes()
+    assert copy == shared
+
+
 def test_branding_catalog_covers_every_string_and_language() -> None:
     """The installer's own screens are translated here, not through gettext.
 
@@ -790,10 +810,13 @@ const used = {json.dumps(used)};
 const languages = {json.dumps(languages)};
 const missing = [];
 for (const language of languages) {{
-    if (module_.b[language] === undefined) {{ missing.push(language + ": absent"); continue; }}
+    // Resolved as translate() does: the regional catalog, else the language's.
+    const name = language.toLowerCase();
+    const catalog = module_.b[name] !== undefined ? module_.b[name] : module_.b[name.split("_")[0]];
+    if (catalog === undefined) {{ missing.push(language + ": absent"); continue; }}
     for (const source of used) {{
         const target = module_.t(source, language + "|marker");
-        if (module_.b[language][source] === undefined) missing.push(language + ": " + source);
+        if (catalog[source] === undefined) missing.push(language + ": " + source);
         // A placeholder dropped in translation shows a literal %1 to the user.
         else if ((source.match(/%1/g) || []).length !== (target.match(/%1/g) || []).length)
             missing.push(language + ": placeholder in " + source);
@@ -801,6 +824,8 @@ for (const language of languages) {{
 }}
 // An unknown locale has to fall back to the source text, not to undefined.
 if (module_.t("Review", "xx_YY|marker") !== "Review") missing.push("fallback broken");
+// Without its own catalog, zh_TW falls back to zh, which is Simplified.
+if (module_.t("Password", "zh_TW|marker") !== "密碼") missing.push("zh_TW: Simplified");
 console.log(JSON.stringify(missing));
 """
     result = subprocess.run(

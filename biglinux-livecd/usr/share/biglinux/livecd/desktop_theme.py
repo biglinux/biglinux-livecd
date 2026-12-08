@@ -4,9 +4,10 @@ import ast
 import logging
 import os
 import shutil
-import stat
 from collections.abc import Mapping
 from typing import Protocol
+
+from user_config import read_text
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +20,6 @@ GNOME_USER_THEME_UUID = "user-theme@gnome-shell-extensions.gcampax.github.com"
 GNOME_KIWI_UUID = "kiwi@kemma"
 GNOME_ALWAYS_DARK_LAYOUTS = frozenset({"biggnome", "desk-ux", "g-unity", "minimal"})
 GNOME_THEME_LAYOUTS = GNOME_ALWAYS_DARK_LAYOUTS | {"classic", "hybrid"}
-MAX_SETTINGS_BYTES = 1024 * 1024
 
 SettingsChanges = Mapping[str, Mapping[str, str]]
 
@@ -95,27 +95,6 @@ def settings_file_path(desktop_environment: str) -> str:
     return os.path.join(os.path.expanduser("~"), ".config", "dconf", filename)
 
 
-def _read_regular_text(path: str) -> str:
-    descriptor = os.open(
-        path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
-    )
-    try:
-        file_stat = os.fstat(descriptor)
-        if not stat.S_ISREG(file_stat.st_mode):
-            raise OSError("settings source is not a regular file")
-        if file_stat.st_size > MAX_SETTINGS_BYTES:
-            raise OSError("settings source exceeds its size limit")
-        with os.fdopen(descriptor, "r", encoding="utf-8") as settings_file:
-            descriptor = -1
-            content = settings_file.read(MAX_SETTINGS_BYTES + 1)
-            if len(content.encode("utf-8")) > MAX_SETTINGS_BYTES:
-                raise OSError("settings source grew beyond its size limit")
-            return content
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-
-
 def update_settings_text(  # noqa: C901 - single-pass parser preserves file structure
     text: str, changes: SettingsChanges
 ) -> str:
@@ -173,7 +152,7 @@ def modify_settings_file(
         logger.error("No settings file belongs to this desktop environment")
         return False
     try:
-        current = _read_regular_text(settings_file)
+        current = read_text(settings_file)
     except (OSError, UnicodeError) as error:
         logger.error("Could not read desktop settings: %s", error)
         return False
@@ -196,7 +175,7 @@ def _settings_key_values(
     settings_file: str, section_name: str
 ) -> dict[str, str] | None:
     try:
-        text = _read_regular_text(settings_file)
+        text = read_text(settings_file)
     except (OSError, UnicodeError) as error:
         logger.error("Could not inspect GNOME settings: %s", error)
         return None
@@ -258,7 +237,7 @@ def _selected_gnome_layout(host: ThemeHost) -> str:
     if not state_file:
         return ""
     try:
-        layout = _read_regular_text(state_file).strip()
+        layout = read_text(state_file).strip()
     except (OSError, UnicodeError):
         return ""
     return layout if layout in GNOME_THEME_LAYOUTS else ""
