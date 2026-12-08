@@ -222,8 +222,11 @@ set -euo pipefail
 _log() {{ printf 'log:%s\\n' "$*" >>"$LOG"; }}
 gdbus() {{ printf "('unix:path=%s',)\\n" "$FAKE_SOCKET"; }}
 systemctl() {{ printf 'systemctl:%s\\n' "$*" >>"$LOG"; }}
-python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' \
-    {socket}
+# A socket path holds at most 107 bytes; bound by its name from its directory,
+# the socket fits under any TMPDIR.
+(cd "${{FAKE_SOCKET%/*}}" &&
+    python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' \
+        "${{FAKE_SOCKET##*/}}")
 {_helpers()}
 _restore_accessibility_bus
 """,
