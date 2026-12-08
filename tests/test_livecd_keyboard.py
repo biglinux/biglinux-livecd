@@ -32,6 +32,55 @@ def test_live_state_atomic_publish_does_not_request_durability(
     assert list(tmp_path.glob(".big_keyboard.*")) == []
 
 
+def test_display_profile_finishes_before_kwin_stops(
+    tmp_path: Path,
+) -> None:
+    service = SystemService()
+    service.live_state_dir = str(tmp_path)
+    service.display_profile_state_file = str(tmp_path / "big_improve_display")
+    calls: list[tuple[list[str], bool]] = []
+
+    def record(command, as_root=False, read_only=False, wait_for_completion=False):
+        calls.append((list(command), wait_for_completion))
+        return True, ""
+
+    service._run_command = record
+    service._finalize_display_profile(False)
+
+    # Waited for: the wizard kills its KWin right after.
+    assert calls == [(["/usr/bin/icc_profile_apply", "disable"], True)]
+
+
+def test_portals_stop_before_kwin(tmp_path: Path) -> None:
+    """Guards: regression: the portal aborting when the wizard's KWin exits."""
+    from config import SetupConfig
+
+    service = SystemService()
+    service.live_state_dir = str(tmp_path)
+    service.display_profile_state_file = str(tmp_path / "big_improve_display")
+    calls: list[tuple[list[str], bool]] = []
+
+    def record(command, as_root=False, read_only=False, wait_for_completion=False):
+        calls.append((list(command), wait_for_completion))
+        return True, ""
+
+    service._run_command = record
+    service.finalize_setup(SetupConfig())
+
+    commands = [command for command, _wait in calls]
+    stop = (
+        [
+            "systemctl",
+            "--user",
+            "stop",
+            "*xdg-desktop-portal*.service",
+        ],
+        True,
+    )
+    assert stop in calls
+    assert commands.index(stop[0]) < commands.index(["killall", "kwin_wayland"])
+
+
 def run_bash(
     script: str, *, environment: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:

@@ -13,11 +13,11 @@ ConditionPathExists=/livefs-pkgs.txt
 After=local-fs.target display-manager.service
 
 [Service]
-Type=oneshot
+# Not oneshot: graphical.target waits for the units it wants to finish.
+Type=exec
 User=root
 Group=root
 ExecStart=/usr/bin/biglinux-verify-md5sum --no-gui
-TimeoutStartSec=infinity
 RemainAfterExit=true
 Nice=19
 CPUSchedulingPolicy=idle

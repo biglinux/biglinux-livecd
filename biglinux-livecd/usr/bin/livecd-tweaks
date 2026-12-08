@@ -117,7 +117,9 @@ preload_wizard_runtime() {
 main() {
 	[[ -e $live_marker ]] || return 0
 	remove_live_login_delays || return 1
-	preload_wizard_runtime
+	# Warm the page cache for the wizard without holding up the display manager;
+	# RemainAfterExit keeps systemd from killing this job when the script exits.
+	preload_wizard_runtime &
 	local driver
 	driver=$(kernel_driver)
 	case $driver in
