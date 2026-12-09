@@ -36,6 +36,17 @@ scriptlet and hooks run on the target. A package it cannot rebuild or install
 that way comes from the repositories. Drivers from the ISO's mhwd repository are
 left to the driver step.
 
+**Secure Boot.** An ISO built with Secure Boot starts through shim and the
+signed GRUB of `big-secureboot-live`, and its image carries `big-secureboot`.
+After the boot loader step,
+[`secureboot-install`](biglinux-livecd/usr/lib/biglinux-livecd/secureboot-install)
+runs `big-secureboot enable` in the target when the firmware has Secure Boot
+on, so the installed system starts through the same chain. The key is
+normally enrolled already, when the live session first started; where it is
+not, `enable` asks MokManager for it at the first boot. With Secure Boot off it
+removes `big-secureboot` from the target, without the scriptlet that would take
+out the loaders of another BigLinux on the same EFI system partition.
+
 **Calamares profiles** for the three products built from this base — `biglinux`,
 `bigcommunity` and `xivastudio` — each with its own `settings.conf`, module
 configuration and branding.

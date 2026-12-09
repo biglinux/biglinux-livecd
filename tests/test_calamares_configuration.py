@@ -977,3 +977,96 @@ def check_luks_tuning(profile) -> None:
     # recorded passphrase must not abort an install that already partitioned.
     assert 'partition.get("mountPoint") in ("/", "/boot")' in module
     assert "leaving its keyslots alone" in module
+
+
+@pytest.mark.parametrize("profile_name", ["bigcommunity", "biglinux", "xivastudio"])
+def test_secureboot_follows_the_boot_loader(profile_name) -> None:
+    profile = (
+        REPOSITORY
+        / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+        / profile_name
+    )
+    settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
+    steps = [
+        step for phase in settings["sequence"] for s in phase.values() for step in s
+    ]
+    # grub_crypt copies an unsigned GRUB over the fallback loader.
+    assert steps.index("shellprocess@secureboot") == (
+        steps.index("shellprocess@grub_crypt") + 1
+    )
+    assert steps.index("bootloader") < steps.index("shellprocess@secureboot")
+    secureboot = yaml.safe_load(
+        (profile / "modules/shellprocess_secureboot.conf").read_text(encoding="utf-8")
+    )
+    assert secureboot["script"][0]["command"] == (
+        "/usr/lib/biglinux-livecd/secureboot-install ${ROOT}"
+    )
+
+
+SECUREBOOT_ON = b"\x06\x00\x00\x00\x01"
+SECUREBOOT_OFF = b"\x06\x00\x00\x00\x00"
+DISABLE = "/usr/bin/systemctl disable big-secureboot-status.service"
+REMOVE = "/usr/bin/pacman -Rn --noconfirm --noscriptlet big-secureboot"
+
+
+def run_secureboot_install(tmp_path: Path, state, package: bool):
+    """Run secureboot-install over a fake root; what it ran in the chroot."""
+    root = tmp_path / "root"
+    (root / "usr/bin").mkdir(parents=True)
+    if package:
+        (root / "usr/bin/big-secureboot").write_text("", encoding="utf-8")
+        (root / "usr/bin/big-secureboot").chmod(0o755)
+    efivars = tmp_path / "efivars"
+    efivars.mkdir()
+    if state is not None:
+        (efivars / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(state)
+    log = tmp_path / "chroot.log"
+    log.touch()
+    fake = tmp_path / "bin/chroot"
+    fake.parent.mkdir()
+    fake.write_text(
+        f'#!/bin/bash\nroot=$1\nshift\nprintf "%s\\n" "$*" >>{log}\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    script = REPOSITORY / "biglinux-livecd/usr/lib/biglinux-livecd/secureboot-install"
+    result = subprocess.run(
+        [str(script), str(root)],
+        env={"PATH": f"{fake.parent}:/usr/bin", "secureboot_efivars": str(efivars)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, log.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    ("state", "package", "expected"),
+    [
+        (SECUREBOOT_ON, True, ["/usr/bin/big-secureboot enable"]),
+        # Removed without its scriptlet, which would take out the loaders of
+        # another BigLinux on the same EFI system partition.
+        (SECUREBOOT_OFF, True, [DISABLE, REMOVE]),
+        # BIOS, or firmware without Secure Boot.
+        (None, True, [DISABLE, REMOVE]),
+        (SECUREBOOT_OFF, False, []),
+    ],
+)
+def test_secureboot_follows_the_firmware(tmp_path: Path, state, package, expected):
+    assert run_secureboot_install(tmp_path, state, package) == (0, expected)
+
+
+@pytest.mark.parametrize(
+    ("state", "package"),
+    [
+        # The installed system would not start.
+        (SECUREBOOT_ON, False),
+        (b"\x06\x00\x00\x00\x07", True),
+        (b"\x06\x00\x00\x00", True),
+    ],
+)
+def test_secureboot_refuses_what_would_not_start(tmp_path: Path, state, package):
+    returncode, ran = run_secureboot_install(tmp_path, state, package)
+
+    assert returncode != 0
+    assert ran == []

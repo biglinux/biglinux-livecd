@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# secureboot-install ROOT: with Secure Boot on, enables big-secureboot in the
+# installed system, so it starts through shim and the signed GRUB as the live
+# session did; with it off, removes big-secureboot, which the image carries
+# only for this step. A live session that started through the same chain
+# already enrolled the BigLinux key; otherwise (another shim, a retired key
+# still enrolled) "enable" asks MokManager for it at the first boot, as its
+# output in the installer log says. Runs after the bootloader step, whose
+# GRUB alone does not start with Secure Boot on.
+set -euo pipefail
+
+die() {
+	printf 'secureboot-install: %s\n' "$*" >&2
+	exit 1
+}
+
+root=${1:?usage: secureboot-install ROOT}
+efivars=${secureboot_efivars:-/sys/firmware/efi/efivars}
+[[ $root == /?* && -d $root ]] || die "not an installation root: $root"
+
+# Absent on BIOS and on firmware without Secure Boot. Its fifth byte, after
+# four of attributes, is 1 when Secure Boot is on.
+state=$efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+secure_boot=0
+if [[ -e $state ]]; then
+	secure_boot=$(od -An -tu1 -j4 -N1 -- "$state") || die "cannot read $state"
+	secure_boot=${secure_boot// /}
+	[[ $secure_boot == [01] ]] || die "unexpected Secure Boot state in $state: '$secure_boot'"
+fi
+
+if ((secure_boot)); then
+	[[ -x $root/usr/bin/big-secureboot ]] ||
+		die "Secure Boot is on, but the image carries no big-secureboot: the installed system would not start"
+	chroot "$root" /usr/bin/big-secureboot enable
+elif [[ -x $root/usr/bin/big-secureboot ]]; then
+	# Without its scriptlet, whose "disable" would take out the loaders and the
+	# boot entry of another BigLinux sharing this EFI system partition.
+	chroot "$root" /usr/bin/systemctl disable big-secureboot-status.service
+	chroot "$root" /usr/bin/pacman -Rn --noconfirm --noscriptlet big-secureboot
+fi
