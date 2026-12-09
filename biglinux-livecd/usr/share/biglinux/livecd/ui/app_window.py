@@ -309,6 +309,17 @@ class AppWindow(Adw.ApplicationWindow):
         self._preload_started = True
         GLib.idle_add(self._preload_next_module)
 
+    def _on_language_view_map(self, view: LanguageView) -> None:
+        # Once, from an idle source, so the page is drawn first where the
+        # compositor is ready. A reused setup never shows it; startbiglive's
+        # timer starts the check then.
+        view.disconnect_by_func(self._on_language_view_map)
+        GLib.idle_add(self._start_media_check)
+
+    def _start_media_check(self) -> bool:
+        self.system_service.start_media_check()
+        return GLib.SOURCE_REMOVE
+
     def _preload_next_module(self) -> bool:
         if not self._preload_modules:
             return GLib.SOURCE_REMOVE
@@ -506,6 +517,7 @@ class AppWindow(Adw.ApplicationWindow):
     def _add_language_view(self):
         view = LanguageView()
         view.connect("language-selected", self._on_language_selected)
+        view.connect("map", self._on_language_view_map)
         self.stack.add_titled(view, "language", _("Language"))
 
     def _on_language_selected(self, view, selection):

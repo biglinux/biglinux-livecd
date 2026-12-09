@@ -603,6 +603,13 @@ class SystemService:
             logger.error("Unexpected du output: %s", output)
             return None
 
+    def start_media_check(self) -> None:
+        """Start the live media verification; the unit keeps it in the background."""
+        self._run_command(
+            ["systemctl", "start", "--no-block", "biglinux-integrity-check.service"],
+            as_root=True,
+        )
+
     def delete_system_layers(self, layers: list[str]) -> None:
         """Remove the layers in the background; the wizard does not wait."""
         logger.info("Removing system layers of other ISO builds: %s", layers)
