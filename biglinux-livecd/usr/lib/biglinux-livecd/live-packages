@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# live-packages: carries what pacman installed or upgraded in the live session
+# into the installed system. The installer unpacks only the ISO images, so
+# those packages would be lost.
+#
+#   live-packages list          explicitly installed packages the ISO lacks
+#   live-packages install ROOT  install them in ROOT, if the installer was asked
+#
+# Each package is rebuilt from the live files and the local pacman database, so
+# it installs offline at the same version, with its scriptlet and hooks run in
+# ROOT. What cannot be rebuilt or installed that way comes from the repositories.
+set -euo pipefail
+
+image_root=${image_root:-/run/miso/sfs}
+local_db=${local_db:-/var/lib/pacman/local}
+sync_dir=${sync_dir:-/var/lib/pacman/sync}
+files_root=${files_root:-/}
+request_file=${request_file:-/run/biglinux-live/calamares/live-packages}
+cache_directory=/var/cache/biglinux-live-packages
+
+# section FILE NAME: the lines of the %NAME% section of a pacman database file.
+section() {
+	awk -v header="%$2%" '$0 == header { found = 1; next } found && $0 == "" { exit } found' "$1"
+}
+
+# installed ROOT ARRAY: adds the names of the packages installed in ROOT as
+# keys of the associative ARRAY.
+installed() {
+	local -n names=$2
+	local entry
+	for entry in "$1"/var/lib/pacman/local/*/; do
+		[[ -d $entry ]] || continue
+		entry=${entry%/}
+		entry=${entry##*/}
+		# shellcheck disable=SC2034 # a nameref to the caller's array
+		names[${entry%-*-*}]=1
+	done
+}
+
+# new_entries [ROOT]: local database entries (name-version-release) no ISO
+# image holds. Drivers come from the ISO's mhwd repository, and the installer
+# adds them by itself. Packages of the live layer (the installer, this package)
+# stay out at any version, since an upgrade in the live session would carry
+# them along. With ROOT, an upgrade of a package the installer removed from
+# ROOT stays out too.
+new_entries() {
+	local entry name root=${1-}
+	local -A image=() image_name=() live_only=() kept=()
+	[[ -d $image_root/rootfs/var/lib/pacman/local ]] || return 0
+	installed "$image_root/rootfs" image_name
+	installed "$image_root/desktopfs" image_name
+	for entry in "$image_root"/{rootfs,desktopfs}/var/lib/pacman/local/*/; do
+		entry=${entry%/}
+		[[ -d $entry ]] && image[${entry##*/}]=1
+	done
+	[[ -z $root ]] || installed "$root" kept
+	for entry in "$image_root"/livefs/var/lib/pacman/local/*/; do
+		entry=${entry%/}
+		[[ -d $entry ]] || continue
+		entry=${entry##*/}
+		live_only[${entry%-*-*}]=1
+	done
+	for entry in "$image_root"/mhwdfs/opt/mhwd/pkg/*.pkg.tar*; do
+		[[ -f $entry ]] || continue
+		entry=${entry##*/}
+		image[${entry%-*}]=1
+	done
+	for entry in "$local_db"/*/; do
+		entry=${entry%/}
+		entry=${entry##*/}
+		name=${entry%-*-*}
+		[[ -v image[$entry] || -v live_only[$name] ]] && continue
+		[[ -n $root && -v image_name[$name] && ! -v kept[$name] ]] && continue
+		printf '%s\n' "$entry"
+	done
+}
+
+# rebuild ENTRY DIRECTORY: writes DIRECTORY/ENTRY.pkg.tar from the installed files.
+rebuild() {
+	local database=$local_db/$1 stage field key line
+	local -a metadata=(.PKGINFO)
+	stage=$(mktemp -d)
+	{
+		printf 'pkgname = %s\n' "$(section "$database/desc" NAME)"
+		for field in BASE:pkgbase VERSION:pkgver DESC:pkgdesc URL:url \
+			BUILDDATE:builddate PACKAGER:packager SIZE:size ARCH:arch \
+			LICENSE:license REPLACES:replaces GROUPS:group CONFLICTS:conflict \
+			PROVIDES:provides DEPENDS:depend OPTDEPENDS:optdepend XDATA:xdata; do
+			key=${field#*:}
+			while IFS= read -r line; do
+				printf '%s = %s\n' "$key" "$line"
+			done < <(section "$database/desc" "${field%%:*}")
+		done
+		while IFS=$'\t' read -r line _; do
+			printf 'backup = %s\n' "$line"
+		done < <(section "$database/files" BACKUP)
+	} >"$stage/.PKGINFO"
+	if [[ -f $database/install ]]; then
+		cp -- "$database/install" "$stage/.INSTALL"
+		metadata+=(.INSTALL)
+	fi
+	section "$database/files" FILES >"$stage/files"
+	# File capabilities are part of what some packages install.
+	tar --create --file "$2/$1.pkg.tar" --no-recursion --numeric-owner \
+		--xattrs --xattrs-include=security.capability \
+		-C "$stage" "${metadata[@]}" \
+		-C "$files_root" --verbatim-files-from --files-from "$stage/files"
+	local status=$?
+	rm -rf -- "$stage"
+	return "$status"
+}
+
+# install_built ROOT PACKAGE...: one transaction, or, when one package cannot
+# be installed, each package on its own until a pass installs none, so the
+# others still install offline. Prints the packages left out.
+install_built() {
+	local root=$1 package
+	shift
+	local -a pending=("$@") left=()
+	# pacman's progress goes to stderr: stdout lists what is left out.
+	pacman --sysroot "$root" -U --noconfirm --needed -- "${pending[@]}" >&2 && return 0
+	while ((${#pending[@]})); do
+		left=()
+		for package in "${pending[@]}"; do
+			pacman --sysroot "$root" -U --noconfirm --needed -- "$package" >&2 ||
+				left+=("$package")
+		done
+		((${#left[@]} < ${#pending[@]})) || break
+		pending=("${left[@]}")
+	done
+	((${#left[@]} == 0)) || printf '%s\n' "${left[@]}"
+}
+
+install_into() {
+	local root=$1 entry name
+	local -a entries=() built=() failed=() databases=() dependencies=()
+	local -A present=()
+	[[ -e $request_file ]] || return 0
+	[[ $root == /?* && -d $root/var/lib/pacman ]] || {
+		printf 'live-packages: not an installation root: %s\n' "$root" >&2
+		return 1
+	}
+	mapfile -t entries < <(new_entries "$root")
+	((${#entries[@]})) || return 0
+
+	staging=$root$cache_directory
+	trap 'rm -rf -- "$staging"' EXIT
+	install -d -m 0755 -- "$staging"
+	for entry in "${entries[@]}"; do
+		if rebuild "$entry" "$staging"; then
+			# pacman --sysroot opens the package files before it enters ROOT.
+			built+=("$staging/$entry.pkg.tar")
+		else
+			failed+=("${entry%-*-*}")
+		fi
+	done
+	if ((${#built[@]})); then
+		while IFS= read -r entry; do
+			entry=${entry##*/}
+			entry=${entry%.pkg.tar}
+			failed+=("${entry%-*-*}")
+		done < <(install_built "$root" "${built[@]}")
+	fi
+
+	if ((${#failed[@]})); then
+		printf 'live-packages: installing from the repositories: %s\n' "${failed[*]}" >&2
+		# The live session's databases: the repositories then offer the versions
+		# it installed against the same base, rather than newer ones.
+		databases=("$sync_dir"/*.db)
+		install -d -m 0755 -- "$root/var/lib/pacman/sync"
+		[[ -e ${databases[0]} ]] && cp -- "${databases[@]}" "$root/var/lib/pacman/sync/"
+		pacman --sysroot "$root" -S --noconfirm --needed -- "${failed[@]}" ||
+			printf 'live-packages: not installed: %s\n' "${failed[*]}" >&2
+	fi
+
+	# pacman -U and -S record every package as explicitly installed.
+	installed "$root" present
+	for entry in "${entries[@]}"; do
+		name=${entry%-*-*}
+		if [[ -v present[$name] && -n $(section "$local_db/$entry/desc" REASON) ]]; then
+			dependencies+=("$name")
+		fi
+	done
+	((${#dependencies[@]} == 0)) || pacman --sysroot "$root" -D --asdeps -- "${dependencies[@]}" >&2
+}
+
+case ${1:-} in
+list)
+	while IFS= read -r entry; do
+		[[ -n $(section "$local_db/$entry/desc" REASON) ]] ||
+			section "$local_db/$entry/desc" NAME
+	done < <(new_entries)
+	;;
+install)
+	install_into "${2:?usage: live-packages install ROOT}"
+	;;
+*)
+	printf 'usage: live-packages list | install ROOT\n' >&2
+	exit 2
+	;;
+esac

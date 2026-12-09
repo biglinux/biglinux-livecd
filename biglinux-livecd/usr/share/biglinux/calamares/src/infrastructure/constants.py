@@ -27,6 +27,8 @@ TEMP_FILES = {
     "packages_no_remove": TEMP_DIR / "listPkgsNoRemove.txt",
     "package_remove_list": TEMP_DIR / "packageRemove",
     "package_install_list": TEMP_DIR / "packageInstallList",
+    # Present when the programs added in the live session go to the disk.
+    "live_packages": TEMP_DIR / "live-packages",
 }
 
 CALAMARES_CONFIGS = {

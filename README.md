@@ -25,6 +25,17 @@ Calamares with the right profile and environment, and
 `/usr/share/biglinux/calamares` is the GTK wizard that collects the installation
 options before it starts.
 
+**Programs added in the live session.** Calamares unpacks only the ISO images,
+so what pacman installed or upgraded in the live session would not reach the
+disk. When there is any, the wizard's first screen offers to keep it, checked.
+The `shellprocess@live_packages` step after `packages` then runs
+[`live-packages`](biglinux-livecd/usr/lib/biglinux-livecd/live-packages): it
+rebuilds each package from the live files and the local pacman database and
+installs it with `pacman --sysroot`, offline, at the same version, with its
+scriptlet and hooks run on the target. A package it cannot rebuild or install
+that way comes from the repositories. Drivers from the ISO's mhwd repository are
+left to the driver step.
+
 **Calamares profiles** for the three products built from this base — `biglinux`,
 `bigcommunity` and `xivastudio` — each with its own `settings.conf`, module
 configuration and branding.

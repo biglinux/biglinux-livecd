@@ -699,3 +699,7 @@ msgstr ""
 #: biglinux-livecd/usr/share/biglinux/calamares-profiles/xivastudio/branding/xivastudio/pong.qml:269
 msgid "Pause"
 msgstr "Pausar"
+
+#: biglinux-livecd/usr/share/biglinux/calamares/src/pages/main_page.py:256
+msgid "Also install the programs added in this session"
+msgstr "Instalar também os programas adicionados nesta sessão"

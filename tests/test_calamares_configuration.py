@@ -224,6 +224,9 @@ def test_install_only_journey_generates_packages_configuration(
     monkeypatch.setitem(
         install_service.TEMP_FILES, "start_calamares", tmp_path / "start_calamares"
     )
+    monkeypatch.setitem(
+        install_service.TEMP_FILES, "live_packages", tmp_path / "live-packages"
+    )
     service = install_service.InstallService(SimpleNamespace())
     called: list[str] = []
     monkeypatch.setattr(service, "_configure_partition_settings", lambda: True)
@@ -239,6 +242,12 @@ def test_install_only_journey_generates_packages_configuration(
     assert service.configure_installation(config)
     assert called == ["packages"]
     assert install_service.TEMP_FILES["start_calamares"].is_file()
+    # The first page never offered the programs added in the live session.
+    assert not install_service.TEMP_FILES["live_packages"].exists()
+
+    service.keep_live_packages = True
+    assert service.configure_installation(config)
+    assert install_service.TEMP_FILES["live_packages"].is_file()
 
     service.cleanup()
     assert install_service.TEMP_FILES["start_calamares"].is_file()
