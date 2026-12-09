@@ -70,6 +70,11 @@ integrity helpers — not for the wizard's choices.
 See [LIVE-STATE.md](LIVE-STATE.md) for the complete producer, consumer, safety,
 and lifecycle contract.
 
+With persistent storage, `~/.cache` is a tmpfs:
+[`volatile-cache`](biglinux-livecd/usr/lib/biglinux-livecd/volatile-cache)
+mounts it from a `user@.service` drop-in, before the user's first process, so
+caches never take the drive's space or flash.
+
 ## Live profiles
 
 The active profile is named in `/etc/biglinux-livecd/profile`, which must be a

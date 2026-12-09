@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# volatile-cache UID: keeps the user's ~/.cache in RAM when the live session
+# stores its home on the boot drive. Caches are rebuilt on demand, and writing
+# them would spend the drive's space and flash on data nobody keeps.
+# Runs as root from user@.service, before the user's first process.
+set -euo pipefail
+
+# With persistent storage the live hook binds /home from the drive, or, when
+# it cannot seed that, leaves it in the persistent system layer it names.
+mountpoint -q /home || [[ -e /run/miso/cow_directory ]] || exit 0
+
+uid=$1
+IFS=: read -r _ _ _ gid _ home _ < <(getent passwd "$uid")
+cache=$home/.cache
+
+# A symlinked home or cache would aim the mount elsewhere.
+[[ $home == /home/* && ! -L $home && ! -L $cache ]] || exit 0
+mountpoint -q -- "$cache" && exit 0
+
+install -d -o "$uid" -g "$gid" -m 0700 -- "$cache"
+mount -t tmpfs -o "mode=0700,uid=$uid,gid=$gid,nosuid,nodev" tmpfs "$cache"
