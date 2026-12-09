@@ -512,6 +512,78 @@ def test_profile_installs_drivers_with_big_driver_manager_cli(profile_name) -> N
     assert entry["timeout"] >= 600
 
 
+@pytest.mark.parametrize("profile_name", ["bigcommunity", "biglinux", "xivastudio"])
+def test_whiteouts_removed_after_unpack(profile_name) -> None:
+    profile = (
+        REPOSITORY
+        / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+        / profile_name
+    )
+    settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
+    steps = [
+        step for phase in settings["sequence"] for s in phase.values() for step in s
+    ]
+    instances = {instance["id"]: instance for instance in settings["instances"]}
+
+    assert steps.index("shellprocess@whiteouts") == steps.index("unpackfs") + 1
+    assert instances["whiteouts"]["config"] == "shellprocess_whiteouts.conf"
+
+    whiteouts = yaml.safe_load(
+        (profile / "modules/shellprocess_whiteouts.conf").read_text(encoding="utf-8")
+    )
+    assert whiteouts["dontChroot"] is True
+    assert whiteouts["script"] == [
+        {
+            "command": "-/usr/lib/biglinux-livecd/remove-whiteouts ${ROOT}",
+            "timeout": 600,
+        }
+    ]
+
+
+def test_whiteouts_remove_files_and_directories(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "usr/share/avatars/photos").mkdir(parents=True)
+    (root / "usr/share/avatars/photos/sky.png").write_text("", encoding="utf-8")
+    (root / "usr/share/applications").mkdir(parents=True)
+    (root / "usr/share/applications/old.desktop").write_text("", encoding="utf-8")
+    (root / "usr/share/applications/kept.desktop").write_text("", encoding="utf-8")
+    fake = tmp_path / "bin/find"
+    fake.parent.mkdir()
+    # Creating a 0:0 device needs root, so find reports what stat would print.
+    fake.write_text(
+        "#!/bin/bash\nprintf '%s\\0' '0:0 ./usr/share/avatars/photos'"
+        " '0:0 ./usr/share/applications/old.desktop'"
+        " '1:3 ./usr/share/applications/kept.desktop'\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    subprocess.run(
+        [
+            str(
+                REPOSITORY / "biglinux-livecd/usr/lib/biglinux-livecd/remove-whiteouts"
+            ),
+            str(root),
+        ],
+        env={"PATH": f"{fake.parent}:/usr/bin", "image": str(tmp_path)},
+        check=True,
+    )
+
+    assert not (root / "usr/share/avatars/photos").exists()
+    assert not (root / "usr/share/applications/old.desktop").exists()
+    assert (root / "usr/share/applications/kept.desktop").exists()
+
+
+def test_shellprocess_commands_use_only_calamares_variables() -> None:
+    """Guards: regression: Calamares reads every $word and ${word} as its own
+    variable, even inside single quotes, and fails the step on an unknown one."""
+    profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+    for conf in profiles.glob("*/modules/shellprocess_*.conf"):
+        for entry in yaml.safe_load(conf.read_text(encoding="utf-8"))["script"]:
+            command = entry["command"] if isinstance(entry, dict) else entry
+            names = re.findall(r"\$(?:\{([^}]*)\}|(\w+))", command.replace("$$", ""))
+            assert {braced or bare for braced, bare in names} <= {"ROOT", "USER"}, conf
+
+
 def test_xivastudio_still_installs_drivers_with_mhwd() -> None:
     profile = (
         REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles/xivastudio"
