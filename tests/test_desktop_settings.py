@@ -11,6 +11,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 LIBRARY = REPOSITORY / "biglinux-livecd/usr/share/biglinux/livecd"
 sys.path.insert(0, str(LIBRARY))
 
+import desktop_theme  # noqa: E402
 from desktop_theme import (  # noqa: E402
     GNOME_LIGHT_STYLE_UUID,
     GNOME_USER_THEME_UUID,
@@ -117,6 +118,30 @@ def test_simple_theme_rejects_unknown_value_and_applies_xfce(
     assert "color-scheme='prefer-dark'" in settings.read_text(encoding="utf-8")
     assert host.gtk_settings == [(True, "bigicons-papient-dark")]
     assert any(command[0] == "xfconf-query" for command in host.commands)
+
+
+@pytest.mark.parametrize("kvantum_installed", [True, False])
+def test_simple_theme_writes_kvantum_only_where_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kvantum_installed: bool
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    plugin = tmp_path / "libkvantum.so"
+    if kvantum_installed:
+        plugin.touch()
+    monkeypatch.setattr(desktop_theme, "KVANTUM_STYLE_PLUGINS", (str(plugin),))
+    theme_list = tmp_path / "list-themes"
+    theme_list.write_text("fixture", encoding="utf-8")
+    settings = tmp_path / ".config/dconf/settings.xfce"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("[org/gnome/desktop/interface]\n", encoding="utf-8")
+    assert apply_simple_theme(FakeThemeHost(theme_list), "dark")
+    kvconfig = tmp_path / ".config/Kvantum/kvantum.kvconfig"
+    if kvantum_installed:
+        assert kvconfig.read_text(encoding="utf-8") == (
+            "[General]\ntheme=BigAdwaitaRoundGtkDark\n"
+        )
+    else:
+        assert not kvconfig.exists()
 
 
 def test_user_config_writes_atomically_inside_home(
