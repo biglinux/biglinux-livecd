@@ -21,3 +21,12 @@ class SetupConfig:
     theme: Optional[str] = None
     simple_theme: Optional[str] = None  # "light" or "dark" for simplified environments
     enable_enhanced_contrast: bool = False
+
+
+@dataclass
+class PreviousSetup:
+    """Wizard choices saved in the home by an earlier boot of persistent media."""
+
+    state: Dict[str, str]  # live state file name -> content
+    timezone: str
+    same_build: bool  # saved by this same ISO build

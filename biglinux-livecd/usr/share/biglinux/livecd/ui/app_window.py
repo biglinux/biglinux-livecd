@@ -90,6 +90,10 @@ class AppWindow(Adw.ApplicationWindow):
         self._preload_started = False
         self.has_desktop_step = system_service.has_desktop_layout_step()
         self.uses_simple_theme = system_service.uses_simple_theme_selector()
+        self.previous_setup = system_service.load_previous_setup()
+        if self.previous_setup:
+            # Ask in the language the person chose last time.
+            set_language(self.previous_setup.state["big_language"])
         # Ensure ORCA is not running — user activates it manually via Super+Alt+S
         GLib.timeout_add(500, ensure_orca_disabled)
         self.set_title(_("BigLinux Setup"))
@@ -152,9 +156,31 @@ class AppWindow(Adw.ApplicationWindow):
         self.stack.connect("notify::visible-child", self._on_view_changed)
         content_box.append(self.stack)
         self._add_language_view()
-        self.stack.set_visible_child_name("language")
+        if self.previous_setup:
+            from ui.previous_setup_view import PreviousSetupView
+
+            self._old_layers = self.system_service.old_system_layers()
+            view = PreviousSetupView(
+                self.previous_setup.same_build, self._old_layers, self.system_service
+            )
+            view.connect("setup-chosen", self._on_previous_setup_chosen)
+            self.stack.add_titled(view, "previous_setup", _("Previous Setup"))
+            self.stack.set_visible_child_name("previous_setup")
+        else:
+            self.stack.set_visible_child_name("language")
         GLib.idle_add(self._update_header_state)
         return root_box
+
+    def _on_previous_setup_chosen(self, view, reuse: bool) -> None:
+        if view.delete_old_layers():
+            self.system_service.delete_system_layers(self._old_layers)
+        if reuse and self.previous_setup:
+            if self.system_service.reuse_previous_setup(self.previous_setup):
+                self._shutdown_background_services()
+                self.close()
+                return
+            logger.error("Could not restore the previous setup; asking again")
+        self.stack.set_visible_child_name("language")
 
     def _build_header(self) -> Gtk.CenterBox:
         header_wrapper = Gtk.CenterBox()
@@ -714,10 +740,18 @@ class AppWindow(Adw.ApplicationWindow):
             if self.config.language is not None:
                 lang_code = self.config.language.url_params.get("lang")
                 self._submit_system_update(self._set_speechd_language, lang_code)
+            elif self.previous_setup:
+                self._submit_system_update(
+                    self._set_speechd_language,
+                    self.previous_setup.state["big_language"].split("_")[0],
+                )
             lang_view = self.stack.get_child_by_name("language")
             if isinstance(lang_view, LanguageView):
                 lang_view.enable_voice_preview()
-            speak(_("Accessibility enabled. Use arrow keys to navigate."))
+            if self.stack.get_visible_child_name() == "previous_setup":
+                self.stack.get_visible_child().speak_page()
+            else:
+                speak(_("Accessibility enabled. Use arrow keys to navigate."))
             return True
         current_view = self.stack.get_visible_child()
         if isinstance(current_view, LanguageView):

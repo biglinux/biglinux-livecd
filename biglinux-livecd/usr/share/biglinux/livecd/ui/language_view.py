@@ -197,6 +197,8 @@ class LanguageView(Adw.Bin):
         self._suggestion_monitor: Gio.FileMonitor | None = None
 
         self.set_child(self._build_ui())
+        # Deferred: switching pages moves the focus after this page maps.
+        self.connect("map", lambda *_args: GLib.idle_add(self._focus_selected_item))
         GLib.idle_add(self._load_languages)
 
     def _build_ui(self):
@@ -586,7 +588,16 @@ class LanguageView(Adw.Bin):
 
     def _post_load_setup(self):
         self._select_first_item_after_filter()
+        # Another page may be in front, and would lose the keyboard to this one.
+        if self.get_mapped():
+            self._focus_selected_item()
+
+    def _focus_selected_item(self):
+        selected = self.selection_model.get_selected()
+        if selected != Gtk.INVALID_LIST_POSITION:
+            self.grid_view.scroll_to(selected, Gtk.ListScrollFlags.FOCUS, None)
         self.grid_view.grab_focus()
+        return GLib.SOURCE_REMOVE
 
     def _filter_func(self, item, _user_data):
         query = normalize_string(self.search_entry.get_text())

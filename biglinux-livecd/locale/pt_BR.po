@@ -700,6 +700,53 @@ msgstr ""
 msgid "Pause"
 msgstr "Pausar"
 
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/app_window.py:167
+msgid "Previous Setup"
+msgstr "Configuração anterior"
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:62
+msgid "Use your previous setup?"
+msgstr "Usar a configuração anterior?"
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:63
+msgid ""
+"This drive kept the language, keyboard and appearance chosen in an earlier "
+"session."
+msgstr ""
+"Este pendrive guardou o idioma, o teclado e a aparência escolhidos em uma "
+"sessão anterior."
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:66
+msgid "This drive was set up with another version"
+msgstr "Este pendrive foi configurado em outra versão"
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:67
+msgid ""
+"The language, keyboard and appearance kept on this drive were chosen in a "
+"different version of the system. Setting up again is recommended, so "
+"everything is applied to this version."
+msgstr ""
+"O idioma, o teclado e a aparência guardados neste pendrive foram escolhidos "
+"em outra versão do sistema. Recomendamos configurar de novo, para que tudo "
+"seja aplicado a esta versão."
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:91
+msgid "Use Previous Setup"
+msgstr "Usar configuração anterior"
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:93
+msgid "Set Up Again"
+msgstr "Configurar de novo"
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:43
+msgid "Delete the system data of earlier versions"
+msgstr "Apagar os dados de sistema das versões anteriores"
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:116
+#, python-format
+msgid "Delete the system data of earlier versions (%s)"
+msgstr "Apagar os dados de sistema das versões anteriores (%s)"
+
 #: biglinux-livecd/usr/share/biglinux/calamares/src/pages/main_page.py:256
 msgid "Also install the programs added in this session"
 msgstr "Instalar também os programas adicionados nesta sessão"

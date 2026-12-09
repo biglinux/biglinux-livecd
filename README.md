@@ -67,13 +67,29 @@ each one. A missing file means "not selected": `copy_live_config` skips it.
 `/run/biglinux-live/` is a different directory, used only by the Calamares and
 integrity helpers — not for the wizard's choices.
 
-See [LIVE-STATE.md](LIVE-STATE.md) for the complete producer, consumer, safety,
-and lifecycle contract.
+When the wizard finishes, it also copies these files, the timezone and the
+boot media's volume UUID into `~/.local/state/biglinux-livecd/setup.json`. The
+UUID is the ISO's build time, so it changes with every ISO build. On persistent
+media the home survives the reboot, so the next boot asks whether to reuse that
+setup before the wizard starts, and recommends setting up again when the UUID
+shows another ISO build. Reusing writes the files back to `/tmp` and applies the
+locale, timezone and keyboard again, so Calamares reads them as usual. After an
+ISO change the same question offers to remove the system layers older builds
+left in `@sys`, unchecked, since another edition sharing the drive keeps its
+own there; the running layer and the home are untouched.
 
 With persistent storage, `~/.cache` is a tmpfs:
 [`volatile-cache`](biglinux-livecd/usr/lib/biglinux-livecd/volatile-cache)
 mounts it from a `user@.service` drop-in, before the user's first process, so
 caches never take the drive's space or flash.
+
+The names and the safe write live in
+[`live-state`](biglinux-livecd/usr/lib/biglinux-livecd/live-state) for the shell
+scripts and in
+[`services.py`](biglinux-livecd/usr/share/biglinux/livecd/services.py) for the
+wizard;
+[`biglinux-install-setup.sh`](biglinux-livecd/usr/bin/biglinux-install-setup.sh)
+validates each file before copying it into the installed system.
 
 ## Live profiles
 
