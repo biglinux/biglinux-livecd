@@ -167,3 +167,25 @@ def test_upgrade_follows_installer_removal(
 
     upgrades = [entry for entry in result.stdout.split() if entry.startswith("kate")]
     assert upgrades == expected
+
+
+@pytest.mark.parametrize(("files", "rebuilt"), [("%FILES%\n\n", True), (None, False)])
+def test_metapackage_rebuilds_without_files(live, tmp_path: Path, files, rebuilt):
+    entry = Path(live["local_db"]) / "big-meta-1.0-1"
+    entry.mkdir()
+    (entry / "desc").write_text(
+        "%NAME%\nbig-meta\n\n%VERSION%\n1.0-1\n\n", encoding="utf-8"
+    )
+    if files is not None:
+        (entry / "files").write_text(files, encoding="utf-8")
+    command = (
+        'source <(sed "/^case \\${1:-} in/,\\$d" "$0"); rebuild big-meta-1.0-1 "$1"'
+    )
+    result = subprocess.run(
+        ["bash", "-c", command, str(SCRIPT), str(tmp_path)], env=live, check=False
+    )
+
+    # A metapackage has an empty file list; an entry without one was read
+    # while it went away, and goes to the repositories instead.
+    assert (result.returncode == 0) is rebuilt
+    assert (tmp_path / "big-meta-1.0-1.pkg.tar").exists() is rebuilt

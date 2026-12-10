@@ -100,8 +100,9 @@ rebuild() {
 		metadata+=(.INSTALL)
 	fi
 	# A database entry gone meanwhile (a live transaction) would give a package
-	# without its files: the repositories fallback takes it instead.
-	if ! section "$database/files" FILES >"$stage/files" || [[ ! -s $stage/files ]]; then
+	# without its files: the repositories fallback takes it instead. An empty
+	# list is a metapackage's.
+	if [[ ! -f $database/files ]] || ! section "$database/files" FILES >"$stage/files"; then
 		rm -rf -- "$stage"
 		return 1
 	fi
