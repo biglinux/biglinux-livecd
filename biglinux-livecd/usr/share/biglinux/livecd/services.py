@@ -544,11 +544,29 @@ class SystemService:
         return PreviousSetup(state, timezone, bool(current) and build == current)
 
     def reuse_previous_setup(self, previous: PreviousSetup) -> bool:
-        """Restore the saved choices as this boot's live state and finish."""
+        """Restore the saved choices as this boot's live state and finish.
+
+        A write that fails puts back what the earlier ones replaced, so the
+        wizard that runs instead starts from this boot's state.
+        """
+        replaced: list[tuple[str, str | None]] = []
         for name, content in previous.state.items():
             path = os.path.join(self.live_state_dir, name)
+            try:
+                before: str | None = read_text(path)
+            except FileNotFoundError:
+                before = None
+            except (OSError, UnicodeError) as error:
+                logger.error("Cannot read %s before restoring it: %s", path, error)
+                before = ""
             if not self._write_live_state_file(path, content):
+                for done, old in reversed(replaced):
+                    if old is None:
+                        self._remove_live_state_file(done)
+                    else:
+                        self._write_live_state_file(done, old)
                 return False
+            replaced.append((path, before))
         # The system layer may belong to another ISO build, or be new.
         self.apply_language_settings(previous.state["big_language"], previous.timezone)
         # The home kept the desktop's own keyboard settings, perhaps changed

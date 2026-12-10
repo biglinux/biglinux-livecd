@@ -87,6 +87,33 @@ def test_reuse_restores_live_state(monkeypatch, tmp_path: Path) -> None:
     assert ["setxkbmap", "br"] in commands
 
 
+def test_failed_reuse_puts_back_this_boot_state(monkeypatch, tmp_path: Path) -> None:
+    (tmp_path / "build").write_text("2026-10-03-05-00-20-00", encoding="utf-8")
+    service, live, _ = live_service(monkeypatch, tmp_path)
+    finish_wizard(service, live)
+    new_boot(live)
+    service, live, _ = live_service(monkeypatch, tmp_path)
+    (live / "big_keyboard").write_text("us", encoding="utf-8")
+    previous = service.load_previous_setup()
+    assert previous is not None
+    write = service._write_live_state_file
+    calls: list[str] = []
+
+    def failing_write(path: str, content: str) -> bool:
+        calls.append(path)
+        # The third restored file fails; the rollback's own writes go through.
+        if len(calls) == 3:
+            return False
+        return write(path, content)
+
+    monkeypatch.setattr(service, "_write_live_state_file", failing_write)
+
+    assert not service.reuse_previous_setup(previous)
+    assert {
+        state.name: state.read_text(encoding="utf-8") for state in live.iterdir()
+    } == {"big_keyboard": "us"}
+
+
 @pytest.mark.parametrize(
     ("saved", "current"),
     [
