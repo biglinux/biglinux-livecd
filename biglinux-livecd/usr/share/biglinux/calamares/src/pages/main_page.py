@@ -8,6 +8,7 @@ Initial page with three main options: Maintenance, Installation, and Minimal
 import logging
 import os
 import subprocess
+import threading
 
 import gi
 
@@ -20,6 +21,9 @@ from ..infrastructure.accessibility import announce, set_label
 from ..infrastructure.i18n import _
 from ..infrastructure.widgets import create_option_card
 from ..services import InstallService, SystemService
+
+# After a full upgrade in the live session the list is long; the row names a few.
+LIVE_PACKAGES_SHOWN = 6
 
 
 class MainPage(Gtk.Box):
@@ -40,6 +44,9 @@ class MainPage(Gtk.Box):
         self.logger = logging.getLogger(__name__)
         self.system_service = system_service
         self.install_service = install_service
+        # The programs added in the live session, found while the page was
+        # not shown.
+        self._unshown_live_packages: list[str] | None = None
 
         self.add_css_class("main-page")
 
@@ -188,6 +195,8 @@ class MainPage(Gtk.Box):
 
         clamp = Adw.Clamp(maximum_size=1000)
         main_content_box.append(clamp)
+        self.content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        clamp.set_child(self.content_box)
 
         grid_box = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL,
@@ -196,7 +205,9 @@ class MainPage(Gtk.Box):
             valign=Gtk.Align.CENTER,
             homogeneous=True,
         )
-        clamp.set_child(grid_box)
+        self.content_box.append(grid_box)
+        # Reading the package databases takes a moment; the cards come first.
+        threading.Thread(target=self._find_live_packages, daemon=True).start()
 
         maintenance_card = self._create_option_card(
             icon_name="applications-utilities",
@@ -239,6 +250,37 @@ class MainPage(Gtk.Box):
         self.append(system_info_container)
         system_info_widget = self._create_system_info_bar()
         system_info_container.append(system_info_widget)
+
+    def _find_live_packages(self):
+        packages = self.install_service.live_packages()
+        if packages:
+            GLib.idle_add(self._show_live_packages, packages)
+
+    def _show_live_packages(self, packages):
+        """Offer to keep the programs installed in this live session."""
+        # An answer that arrives after the page was left is no offer yet: it
+        # is made when the page shows again.
+        if not self.get_mapped():
+            self._unshown_live_packages = packages
+            return GLib.SOURCE_REMOVE
+        self._unshown_live_packages = None
+        shown = ", ".join(packages[:LIVE_PACKAGES_SHOWN])
+        if len(packages) > LIVE_PACKAGES_SHOWN:
+            shown += ", …"
+        self.install_service.keep_live_packages = True
+        row = Adw.SwitchRow(
+            title=_("Also install the programs added in this session"),
+            subtitle=shown,
+            active=True,
+        )
+        row.connect("notify::active", self._on_live_packages_toggled)
+        group = Adw.PreferencesGroup()
+        group.add(row)
+        self.content_box.append(group)
+        return GLib.SOURCE_REMOVE
+
+    def _on_live_packages_toggled(self, row, _param):
+        self.install_service.keep_live_packages = row.get_active()
 
     def on_maintenance_clicked(self, button):
         self.logger.info("Maintenance option selected")
@@ -289,6 +331,8 @@ class MainPage(Gtk.Box):
         ):
             self.reset_button_state(self.installation_card.action_button, _("Install"))
         announce(self, _("Main page: choose Maintenance, Installation, or Minimal"))
+        if self._unshown_live_packages:
+            GLib.idle_add(self._show_live_packages, self._unshown_live_packages)
 
     def cleanup(self):
         self.logger.debug("MainPage cleanup")

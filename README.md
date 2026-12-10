@@ -25,6 +25,28 @@ Calamares with the right profile and environment, and
 `/usr/share/biglinux/calamares` is the GTK wizard that collects the installation
 options before it starts.
 
+**Programs added in the live session.** Calamares unpacks only the ISO images,
+so what pacman installed or upgraded in the live session would not reach the
+disk. When there is any, the wizard's first screen offers to keep it, checked.
+The `shellprocess@live_packages` step after `packages` then runs
+[`live-packages`](biglinux-livecd/usr/lib/biglinux-livecd/live-packages): it
+rebuilds each package from the live files and the local pacman database and
+installs it with `pacman --sysroot`, offline, at the same version, with its
+scriptlet and hooks run on the target. A package it cannot rebuild or install
+that way comes from the repositories. Drivers from the ISO's mhwd repository are
+left to the driver step.
+
+**Secure Boot.** An ISO built with Secure Boot starts through shim and the
+signed GRUB of `big-secureboot-live`, and its image carries `big-secureboot`.
+After the boot loader step,
+[`secureboot-install`](biglinux-livecd/usr/lib/biglinux-livecd/secureboot-install)
+runs `big-secureboot enable` in the target when the firmware has Secure Boot
+on, so the installed system starts through the same chain. The key is
+normally enrolled already, when the live session first started; where it is
+not, `enable` asks MokManager for it at the first boot. With Secure Boot off it
+removes `big-secureboot` from the target, without the scriptlet that would take
+out the loaders of another BigLinux on the same EFI system partition.
+
 **Calamares profiles** for the three products built from this base — `biglinux`,
 `bigcommunity` and `xivastudio` — each with its own `settings.conf`, module
 configuration and branding.
@@ -56,8 +78,29 @@ each one. A missing file means "not selected": `copy_live_config` skips it.
 `/run/biglinux-live/` is a different directory, used only by the Calamares and
 integrity helpers — not for the wizard's choices.
 
-See [LIVE-STATE.md](LIVE-STATE.md) for the complete producer, consumer, safety,
-and lifecycle contract.
+When the wizard finishes, it also copies these files, the timezone and the
+boot media's volume UUID into `~/.local/state/biglinux-livecd/setup.json`. The
+UUID is the ISO's build time, so it changes with every ISO build. On persistent
+media the home survives the reboot, so the next boot asks whether to reuse that
+setup before the wizard starts, and recommends setting up again when the UUID
+shows another ISO build. Reusing writes the files back to `/tmp` and applies the
+locale, timezone and keyboard again, so Calamares reads them as usual. After an
+ISO change the same question offers to remove the system layers older builds
+left in `@sys`, unchecked, since another edition sharing the drive keeps its
+own there; the running layer and the home are untouched.
+
+With persistent storage, `~/.cache` is a tmpfs:
+[`volatile-cache`](biglinux-livecd/usr/lib/biglinux-livecd/volatile-cache)
+mounts it from a `user@.service` drop-in, before the user's first process, so
+caches never take the drive's space or flash.
+
+The names and the safe write live in
+[`live-state`](biglinux-livecd/usr/lib/biglinux-livecd/live-state) for the shell
+scripts and in
+[`services.py`](biglinux-livecd/usr/share/biglinux/livecd/services.py) for the
+wizard;
+[`biglinux-install-setup.sh`](biglinux-livecd/usr/bin/biglinux-install-setup.sh)
+validates each file before copying it into the installed system.
 
 ## Live profiles
 

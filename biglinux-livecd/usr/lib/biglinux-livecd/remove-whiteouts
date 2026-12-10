@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# remove-whiteouts ROOT: deletes from ROOT each path the desktop image deletes.
+# desktopfs.sfs is the upper layer of an overlayfs, so a path it deletes is
+# stored as a whiteout: a character device numbered 0:0. unpackfs copies one
+# over a file as a device (menus fail to read .desktop entries shaped like that)
+# and cannot copy it over a populated directory, which stays.
+set -euo pipefail
+
+root=${1:?usage: remove-whiteouts ROOT}
+image=${image:-/run/miso/sfs/desktopfs}
+[[ $root == /?* && -d $root ]] || {
+	printf 'remove-whiteouts: not an installation root: %s\n' "$root" >&2
+	exit 1
+}
+
+cd -- "$image"
+while IFS= read -r -d '' record; do
+	[[ $record == '0:0 ./'?* ]] || continue
+	rm -rf --one-file-system -- "${root:?}/${record#0:0 ./}"
+done < <(find . -xdev -type c -exec stat --printf '%t:%T %n\0' -- {} +)

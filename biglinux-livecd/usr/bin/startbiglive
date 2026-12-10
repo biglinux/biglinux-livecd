@@ -633,6 +633,12 @@ if [[ $plasma_display_manager == true ]]; then
 	fi
 fi
 
+# The live wizard starts the media check as its language screen appears; a
+# session without it (a boot mode, a reused setup) gets it from the timer,
+# three minutes after this point.
+sudo -n systemctl start --no-block biglinux-integrity-check.timer 2>/dev/null ||
+	_log "WARNING - Could not schedule the live media verification"
+
 #-------------------------------------------------------------------------------
 # Check the allowlisted custom live boot mode from the kernel command line.
 #-------------------------------------------------------------------------------

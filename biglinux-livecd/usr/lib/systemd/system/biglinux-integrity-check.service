@@ -2,18 +2,22 @@
 Description=Verify BigLinux live media in the background
 Documentation=https://github.com/biglinux/biglinux-livecd
 ConditionPathExists=/livefs-pkgs.txt
-# Starts with the display manager, so the check runs while the user is still
-# picking a language instead of only when the installer is opened, which left
-# the wait dialog on screen for minutes. It is not ordered after
-# graphical.target: that waits for multi-user.target and so for every unit
-# behind network-online.target, which held the check back for the whole
-# wait-online timeout. Nothing is ordered before it and every scheduler knob
-# below is the lowest one available, so it only consumes the CPU and the media
-# bandwidth the boot is not using.
+# One verdict per boot: a failed check is never run again, so a second read
+# of a marginal drive cannot turn it into "verified".
+ConditionPathExists=!/run/biglinux-live/integrity/failed
+ConditionPathExists=!/run/biglinux-live/integrity/verified
+# Reads the whole live image from the boot media, so nothing starts it during
+# boot, where it would compete with the live wizard for the drive: the wizard
+# starts it as its language screen appears, biglinux-integrity-check.timer
+# where the wizard did not, and the installer at once. The scheduler knobs
+# below leave the CPU and the disk to other services; against the session,
+# which reads the same media from user.slice, the latency target this package
+# sets there throttles the check while the session waits on the media.
 After=local-fs.target display-manager.service
 
 [Service]
-# Not oneshot: graphical.target waits for the units it wants to finish.
+# Not oneshot: a start returns at once, and RemainAfterExit keeps a finished
+# check from running again.
 Type=exec
 User=root
 Group=root
@@ -42,6 +46,3 @@ RestrictAddressFamilies=AF_UNIX
 LockPersonality=true
 MemoryDenyWriteExecute=true
 Environment=PYTHONDONTWRITEBYTECODE=1
-
-[Install]
-WantedBy=graphical.target

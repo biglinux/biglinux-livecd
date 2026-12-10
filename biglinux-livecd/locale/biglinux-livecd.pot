@@ -631,3 +631,49 @@ msgstr ""
 #: biglinux-livecd/usr/share/biglinux/calamares-profiles/xivastudio/branding/xivastudio/pong.qml:269
 msgid "Pause"
 msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/app_window.py:167
+msgid "Previous Setup"
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:62
+msgid "Use your previous setup?"
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:63
+msgid ""
+"This drive kept the language, keyboard and appearance chosen in an earlier "
+"session."
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:66
+msgid "This drive was set up with another version"
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:67
+msgid ""
+"The language, keyboard and appearance kept on this drive were chosen in a "
+"different version of the system. Setting up again is recommended, so "
+"everything is applied to this version."
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:91
+msgid "Use Previous Setup"
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:93
+msgid "Set Up Again"
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:43
+msgid "Delete the system data of earlier versions"
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/previous_setup_view.py:116
+#, python-format
+msgid "Delete the system data of earlier versions (%s)"
+msgstr ""
+
+#: biglinux-livecd/usr/share/biglinux/calamares/src/pages/main_page.py:256
+msgid "Also install the programs added in this session"
+msgstr ""

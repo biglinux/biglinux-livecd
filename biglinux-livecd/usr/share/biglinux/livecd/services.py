@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from typing import List, Tuple
 
-from config import SetupConfig
+from config import PreviousSetup, SetupConfig
 from desktop_theme import (
     apply_packaged_theme,
     available_theme_names,
@@ -16,10 +16,16 @@ from desktop_theme import (
     apply_simple_theme as apply_simple_desktop_theme,
 )
 from logging_config import get_logger
-from user_config import update_ini_file
+from user_config import read_text, update_ini_file
 from user_config import write_text as write_user_config_text
 
 logger = get_logger()
+
+LANGUAGE_PATTERN = re.compile(r"[a-z]{2,3}(_[A-Z]{2})?")
+TIMEZONE_PATTERN = re.compile(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+)*")
+# An ISO volume UUID is its build time, such as 2026-10-03-05-00-20-00, so
+# layer names sort by build.
+LAYER_NAME_PATTERN = re.compile(r"[0-9]{4}(-[0-9]{2}){6}")
 
 
 class SystemService:
@@ -67,6 +73,30 @@ class SystemService:
         self.theme_state_file = "/tmp/big_desktop_theme"
         self.display_profile_state_file = "/tmp/big_improve_display"
         self._gnome_input_sources: str | None = None
+
+        # The home outlives the boot on persistent media and /tmp does not, so
+        # the choices are kept there and copied back into the live state when
+        # reused. Calamares keeps reading them from /tmp.
+        self.setup_snapshot_file = os.path.expanduser(
+            "~/.local/state/biglinux-livecd/setup.json"
+        )
+        self.snapshot_state_files = (
+            self.language_state_file,
+            self.keyboard_state_file,
+            self.desktop_state_file,
+            self.gnome_layout_state_file,
+            self.gnome_settings_state_file,
+            self.gnome_app_settings_state_file,
+            self.theme_state_file,
+            self.display_profile_state_file,
+        )
+        self._timezone = ""
+        # Persistent media, as the live hook mounts it. The hook names the
+        # running system layer after the ISO volume UUID, its build time.
+        self.cowspace_dir = "/run/miso/cowspace"
+        self.cow_directory_file = "/run/miso/cow_directory"
+        self.boot_media_dir = "/run/miso/bootmnt"
+        self.disk_uuid_dir = "/dev/disk/by-uuid"
 
     def _run_command(
         self,
@@ -233,6 +263,7 @@ class SystemService:
     def apply_language_settings(self, lang_code: str, timezone: str):
         """Applies language, locale, and timezone settings."""
         logger.info(f"Setting language to {lang_code} and timezone to {timezone}")
+        self._timezone = timezone
         self._write_live_state_file(self.language_state_file, lang_code)
 
         self._run_command(["timedatectl", "set-timezone", timezone], as_root=True)
@@ -246,19 +277,8 @@ class SystemService:
         logger.info(f"Setting keyboard layout to: {layout}")
         layout_cleaned = layout.replace("\\", "")
         self._write_live_state_file(self.keyboard_state_file, layout_cleaned)
-        self._run_command(["setxkbmap", layout_cleaned])
+        self._apply_system_keymap(layout_cleaned)
         xkb_layout, xkb_variant = self._split_xkb_layout(layout_cleaned)
-        self._run_command(
-            [
-                "localectl",
-                "set-x11-keymap",
-                xkb_layout,
-                "pc105",
-                xkb_variant,
-                "terminate:ctrl_alt_bksp",
-            ],
-            as_root=True,
-        )
 
         home = os.path.expanduser("~")
         desktop_env = self.get_desktop_environment()
@@ -303,6 +323,21 @@ class SystemService:
                 f"VariantList={xkb_variant}\n"
             )
             self._write_user_config_file(kxkbrc_path, kxkbrc_content)
+
+    def _apply_system_keymap(self, layout: str) -> None:
+        self._run_command(["setxkbmap", layout])
+        xkb_layout, xkb_variant = self._split_xkb_layout(layout)
+        self._run_command(
+            [
+                "localectl",
+                "set-x11-keymap",
+                xkb_layout,
+                "pc105",
+                xkb_variant,
+                "terminate:ctrl_alt_bksp",
+            ],
+            as_root=True,
+        )
 
     def get_available_desktops(self) -> List[str]:
         """Returns a list of available desktop layout names."""
@@ -409,10 +444,14 @@ class SystemService:
 
         Note that /run/biglinux-live/ is a different directory, used only by the
         Calamares and integrity helpers.
+
+        A copy of the state also goes to ``setup_snapshot_file``, so the next
+        boot of persistent media can offer to reuse it.
         """
         logger.info("Finalizing setup...")
 
         self._finalize_display_profile(config.enable_enhanced_contrast)
+        self._save_setup_snapshot()
         # The portals the wizard started speak to its compositor and abort when
         # it goes away; the desktop session starts its own.
         self._run_command(
@@ -425,6 +464,176 @@ class SystemService:
             wait_for_completion=True,
         )
         self._run_command(["killall", "kwin_wayland"])
+
+    def _running_layer(self) -> str:
+        """The system layer this boot uses, such as ``@sys/<ISO UUID>/x86_64``."""
+        try:
+            return read_text(self.cow_directory_file).strip()
+        except (OSError, UnicodeError) as error:
+            logger.info("No persistent system layer: %s", error)
+            return ""
+
+    def _iso_build(self) -> str:
+        """The boot media's volume UUID, which tells one ISO build from another.
+
+        Read from udev's links, since the system layer named after it exists
+        only with persist=sys; that name serves when copytoram unmounted the
+        media. Empty when neither is there.
+        """
+        try:
+            device = os.stat(self.boot_media_dir).st_dev
+            for name in os.listdir(self.disk_uuid_dir):
+                if os.stat(os.path.join(self.disk_uuid_dir, name)).st_rdev == device:
+                    return name
+        except OSError as error:
+            logger.info("No live boot media: %s", error)
+        layer = self._running_layer().split("/")
+        return layer[1] if len(layer) > 1 and layer[0] == "@sys" else ""
+
+    def _save_setup_snapshot(self) -> None:
+        if self.test_mode or not self._timezone:
+            return
+        state = {}
+        for path in self.snapshot_state_files:
+            try:
+                content = read_text(path)
+            except FileNotFoundError:
+                # A missing or empty file means the step was not selected.
+                continue
+            except (OSError, UnicodeError) as error:
+                logger.error("Not saving the setup, %s is unreadable: %s", path, error)
+                return
+            if content:
+                state[os.path.basename(path)] = content
+        snapshot = {
+            "build": self._iso_build(),
+            "timezone": self._timezone,
+            "state": state,
+        }
+        self._write_user_config_file(
+            self.setup_snapshot_file, json.dumps(snapshot, ensure_ascii=False) + "\n"
+        )
+
+    def load_previous_setup(self) -> PreviousSetup | None:
+        """Return the choices an earlier boot saved, or None if there are none."""
+        names = {os.path.basename(path) for path in self.snapshot_state_files}
+        try:
+            snapshot = json.loads(read_text(self.setup_snapshot_file))
+            state = snapshot["state"]
+            timezone = snapshot["timezone"]
+            build = snapshot["build"]
+            if not (
+                isinstance(state, dict)
+                and all(
+                    name in names and isinstance(content, str)
+                    for name, content in state.items()
+                )
+                and isinstance(build, str)
+                and isinstance(timezone, str)
+                and TIMEZONE_PATTERN.fullmatch(timezone)
+                and LANGUAGE_PATTERN.fullmatch(state.get("big_language", ""))
+            ):
+                raise ValueError("unexpected content")
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
+            logger.warning("Ignoring the saved setup: %s", error)
+            return None
+        # An unknown build on either side may be another one.
+        current = self._iso_build()
+        return PreviousSetup(state, timezone, bool(current) and build == current)
+
+    def reuse_previous_setup(self, previous: PreviousSetup) -> bool:
+        """Restore the saved choices as this boot's live state and finish.
+
+        A write that fails puts back what the earlier ones replaced, so the
+        wizard that runs instead starts from this boot's state.
+        """
+        replaced: list[tuple[str, str | None]] = []
+        for name, content in previous.state.items():
+            path = os.path.join(self.live_state_dir, name)
+            try:
+                before: str | None = read_text(path)
+            except FileNotFoundError:
+                before = None
+            except (OSError, UnicodeError) as error:
+                logger.error("Cannot read %s before restoring it: %s", path, error)
+                before = ""
+            if not self._write_live_state_file(path, content):
+                for done, old in reversed(replaced):
+                    if old is None:
+                        self._remove_live_state_file(done)
+                    else:
+                        self._write_live_state_file(done, old)
+                return False
+            replaced.append((path, before))
+        # The system layer may belong to another ISO build, or be new.
+        self.apply_language_settings(previous.state["big_language"], previous.timezone)
+        # The home kept the desktop's own keyboard settings, perhaps changed
+        # since; only the system's keymap may be missing.
+        if "big_keyboard" in previous.state:
+            self._apply_system_keymap(previous.state["big_keyboard"])
+        self.finalize_setup(
+            SetupConfig(
+                enable_enhanced_contrast="big_improve_display" in previous.state,
+            )
+        )
+        return True
+
+    def old_system_layers(self) -> list[str]:
+        """Return the system layers older ISO builds left on persistent media.
+
+        The live hook names the running layer in ``cow_directory_file`` as
+        ``@sys/<ISO UUID>/<arch>``; without it nothing is offered for removal.
+        A newer build's layer stays, so booting an older ISO keeps it.
+        """
+        current = self._running_layer().split("/")
+        if (
+            len(current) < 2
+            or current[0] != "@sys"
+            or not LAYER_NAME_PATTERN.fullmatch(current[1])
+        ):
+            return []
+        root = os.path.join(self.cowspace_dir, "@sys")
+        try:
+            names = sorted(os.listdir(root))
+        except (OSError, UnicodeError) as error:
+            logger.info("No persistent system layers to list: %s", error)
+            return []
+        return [
+            os.path.join(root, name)
+            for name in names
+            if LAYER_NAME_PATTERN.fullmatch(name)
+            and name < current[1]
+            and not os.path.islink(os.path.join(root, name))
+            and os.path.isdir(os.path.join(root, name))
+        ]
+
+    def system_layers_size(self, layers: list[str]) -> int | None:
+        """Bytes the layers take on disk, or None if they cannot be measured."""
+        # Layers hold root-owned files the live user cannot read.
+        success, output = self._run_command(
+            ["du", "-sc", "--block-size=1", "--", *layers], as_root=True, read_only=True
+        )
+        try:
+            return int(output.splitlines()[-1].split()[0]) if success else None
+        except (IndexError, ValueError):
+            logger.error("Unexpected du output: %s", output)
+            return None
+
+    def start_media_check(self) -> None:
+        """Start the live media verification; the unit keeps it in the background."""
+        self._run_command(
+            ["systemctl", "start", "--no-block", "biglinux-integrity-check.service"],
+            as_root=True,
+        )
+
+    def delete_system_layers(self, layers: list[str]) -> None:
+        """Remove the layers in the background; the wizard does not wait."""
+        logger.info("Removing system layers of other ISO builds: %s", layers)
+        self._run_command(
+            ["rm", "-rf", "--one-file-system", "--", *layers], as_root=True
+        )
 
     def _finalize_display_profile(self, is_enabled: bool) -> None:
         action = "enable" if is_enabled else "disable"

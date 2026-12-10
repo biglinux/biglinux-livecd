@@ -123,7 +123,7 @@ def _kokoro_command(voice: str, language: str, text: str, output: str) -> list[s
     ]
 
 
-def _voice_config_for_locale(locale_code):
+def voice_config_for_locale(locale_code):
     """Look up TTS voice config for a locale, with fallback chain."""
     if locale_code in _VOICE_MAP:
         return _VOICE_MAP[locale_code]
@@ -197,6 +197,8 @@ class LanguageView(Adw.Bin):
         self._suggestion_monitor: Gio.FileMonitor | None = None
 
         self.set_child(self._build_ui())
+        # Deferred: switching pages moves the focus after this page maps.
+        self.connect("map", lambda *_args: GLib.idle_add(self._focus_selected_item))
         GLib.idle_add(self._load_languages)
 
     def _build_ui(self):
@@ -349,7 +351,7 @@ class LanguageView(Adw.Bin):
         if selected != Gtk.INVALID_LIST_POSITION:
             item = selection_model.get_item(selected)
             if item:
-                engine, voice, lang_code = _voice_config_for_locale(item.code)
+                engine, voice, lang_code = voice_config_for_locale(item.code)
                 if engine == "kokoro":
                     set_speak_voice(voice, lang_code)
         # Voice preview is off by default until user activates accessibility
@@ -479,7 +481,7 @@ class LanguageView(Adw.Bin):
         tasks = []
         favorites = {"en_US": 0, "pt_BR": 1, "es_ES": 2}
         for item in language_data:
-            engine, voice, lang_code = _voice_config_for_locale(item.code)
+            engine, voice, lang_code = voice_config_for_locale(item.code)
             if engine != "kokoro":
                 continue
             parts = item.name.split(" - ", 1)
@@ -586,7 +588,19 @@ class LanguageView(Adw.Bin):
 
     def _post_load_setup(self):
         self._select_first_item_after_filter()
+        # Another page may be in front, and would lose the keyboard to this one.
+        if self.get_mapped():
+            self._focus_selected_item()
+
+    def _focus_selected_item(self):
+        # Another page may have been shown since this callback was queued.
+        if not self.get_mapped():
+            return GLib.SOURCE_REMOVE
+        selected = self.selection_model.get_selected()
+        if selected != Gtk.INVALID_LIST_POSITION:
+            self.grid_view.scroll_to(selected, Gtk.ListScrollFlags.FOCUS, None)
         self.grid_view.grab_focus()
+        return GLib.SOURCE_REMOVE
 
     def _filter_func(self, item, _user_data):
         query = normalize_string(self.search_entry.get_text())

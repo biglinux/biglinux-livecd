@@ -16,6 +16,7 @@ from ..infrastructure import (
     TEMP_FILES,
     copy_file_safe,
     ensure_directory,
+    get_command_output,
     read_text_file,
     write_text_file,
 )
@@ -48,6 +49,9 @@ class InstallService:
         self.system_service = system_service
         self._current_config = InstallationConfig()
         self._is_initialized = False
+        # Set once the first page has offered the programs added in the live
+        # session, checked; nothing goes to the disk without that offer.
+        self.keep_live_packages = False
 
     def initialize(self) -> None:
         if self._is_initialized:
@@ -75,11 +79,27 @@ class InstallService:
                 self._configure_partition_settings()
                 and self._configure_unpack_settings()
                 and self._configure_package_settings()
+                and self._configure_live_packages()
                 and self._mark_ready()
             )
         except OSError as error:
             self.logger.error("Failed to configure installation: %s", error)
             return False
+
+    @staticmethod
+    def live_packages() -> list[str]:
+        """Programs installed in the live session that the ISO lacks."""
+        output = get_command_output(
+            ["/usr/lib/biglinux-livecd/live-packages", "list"], timeout=60
+        )
+        return output.splitlines() if output else []
+
+    def _configure_live_packages(self) -> bool:
+        if self.keep_live_packages:
+            TEMP_FILES["live_packages"].touch()
+        else:
+            TEMP_FILES["live_packages"].unlink(missing_ok=True)
+        return True
 
     def _mark_ready(self) -> bool:
         TEMP_FILES["start_calamares"].touch()

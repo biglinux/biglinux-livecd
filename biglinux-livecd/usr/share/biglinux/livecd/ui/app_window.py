@@ -15,6 +15,7 @@ from accessibility import (
     ensure_orca_disabled,
     is_accessibility_enabled,
     set_accessibility_enabled,
+    set_speak_voice,
     speak,
 )
 from config import SetupConfig
@@ -22,7 +23,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk
 from logging_config import get_logger
 from services import SystemService
 from translations import _, set_language
-from ui.language_view import LanguageView
+from ui.language_view import LanguageView, voice_config_for_locale
 
 logger = get_logger()
 
@@ -90,6 +91,10 @@ class AppWindow(Adw.ApplicationWindow):
         self._preload_started = False
         self.has_desktop_step = system_service.has_desktop_layout_step()
         self.uses_simple_theme = system_service.uses_simple_theme_selector()
+        self.previous_setup = system_service.load_previous_setup()
+        if self.previous_setup:
+            # Ask in the language the person chose last time.
+            set_language(self.previous_setup.state["big_language"])
         # Ensure ORCA is not running — user activates it manually via Super+Alt+S
         GLib.timeout_add(500, ensure_orca_disabled)
         self.set_title(_("BigLinux Setup"))
@@ -152,9 +157,31 @@ class AppWindow(Adw.ApplicationWindow):
         self.stack.connect("notify::visible-child", self._on_view_changed)
         content_box.append(self.stack)
         self._add_language_view()
-        self.stack.set_visible_child_name("language")
+        if self.previous_setup:
+            from ui.previous_setup_view import PreviousSetupView
+
+            self._old_layers = self.system_service.old_system_layers()
+            view = PreviousSetupView(
+                self.previous_setup.same_build, self._old_layers, self.system_service
+            )
+            view.connect("setup-chosen", self._on_previous_setup_chosen)
+            self.stack.add_titled(view, "previous_setup", _("Previous Setup"))
+            self.stack.set_visible_child_name("previous_setup")
+        else:
+            self.stack.set_visible_child_name("language")
         GLib.idle_add(self._update_header_state)
         return root_box
+
+    def _on_previous_setup_chosen(self, view, reuse: bool) -> None:
+        if view.delete_old_layers():
+            self.system_service.delete_system_layers(self._old_layers)
+        if reuse and self.previous_setup:
+            if self.system_service.reuse_previous_setup(self.previous_setup):
+                self._shutdown_background_services()
+                self.close()
+                return
+            logger.error("Could not restore the previous setup; asking again")
+        self.stack.set_visible_child_name("language")
 
     def _build_header(self) -> Gtk.CenterBox:
         header_wrapper = Gtk.CenterBox()
@@ -282,6 +309,17 @@ class AppWindow(Adw.ApplicationWindow):
             return
         self._preload_started = True
         GLib.idle_add(self._preload_next_module)
+
+    def _on_language_view_map(self, view: LanguageView) -> None:
+        # Once, from an idle source, so the page is drawn first where the
+        # compositor is ready. A reused setup never shows it; startbiglive's
+        # timer starts the check then.
+        view.disconnect_by_func(self._on_language_view_map)
+        GLib.idle_add(self._start_media_check)
+
+    def _start_media_check(self) -> bool:
+        self.system_service.start_media_check()
+        return GLib.SOURCE_REMOVE
 
     def _preload_next_module(self) -> bool:
         if not self._preload_modules:
@@ -480,6 +518,7 @@ class AppWindow(Adw.ApplicationWindow):
     def _add_language_view(self):
         view = LanguageView()
         view.connect("language-selected", self._on_language_selected)
+        view.connect("map", self._on_language_view_map)
         self.stack.add_titled(view, "language", _("Language"))
 
     def _on_language_selected(self, view, selection):
@@ -714,10 +753,23 @@ class AppWindow(Adw.ApplicationWindow):
             if self.config.language is not None:
                 lang_code = self.config.language.url_params.get("lang")
                 self._submit_system_update(self._set_speechd_language, lang_code)
+            elif self.previous_setup:
+                saved = self.previous_setup.state["big_language"]
+                self._submit_system_update(
+                    self._set_speechd_language, saved.split("_")[0]
+                )
+                # The wizard's own voice too, which the hidden language page
+                # sets only when a language is chosen there.
+                engine, voice, lang_code = voice_config_for_locale(saved)
+                if engine == "kokoro":
+                    set_speak_voice(voice, lang_code)
             lang_view = self.stack.get_child_by_name("language")
             if isinstance(lang_view, LanguageView):
                 lang_view.enable_voice_preview()
-            speak(_("Accessibility enabled. Use arrow keys to navigate."))
+            if self.stack.get_visible_child_name() == "previous_setup":
+                self.stack.get_visible_child().speak_page()
+            else:
+                speak(_("Accessibility enabled. Use arrow keys to navigate."))
             return True
         current_view = self.stack.get_visible_child()
         if isinstance(current_view, LanguageView):

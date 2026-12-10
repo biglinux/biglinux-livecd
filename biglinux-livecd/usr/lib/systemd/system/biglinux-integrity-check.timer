@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify BigLinux live media where the live wizard did not start it
+Documentation=https://github.com/biglinux/biglinux-livecd
+ConditionPathExists=/livefs-pkgs.txt
+
+[Timer]
+# Started by startbiglive before the wizard or a boot mode runs, and late
+# enough that a wizard slow to start on a USB stick has already started the
+# check, which the service does not run twice.
+OnActiveSec=3min
+AccuracySec=1s

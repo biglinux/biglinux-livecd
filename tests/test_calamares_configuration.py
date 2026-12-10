@@ -224,6 +224,9 @@ def test_install_only_journey_generates_packages_configuration(
     monkeypatch.setitem(
         install_service.TEMP_FILES, "start_calamares", tmp_path / "start_calamares"
     )
+    monkeypatch.setitem(
+        install_service.TEMP_FILES, "live_packages", tmp_path / "live-packages"
+    )
     service = install_service.InstallService(SimpleNamespace())
     called: list[str] = []
     monkeypatch.setattr(service, "_configure_partition_settings", lambda: True)
@@ -239,6 +242,12 @@ def test_install_only_journey_generates_packages_configuration(
     assert service.configure_installation(config)
     assert called == ["packages"]
     assert install_service.TEMP_FILES["start_calamares"].is_file()
+    # The first page never offered the programs added in the live session.
+    assert not install_service.TEMP_FILES["live_packages"].exists()
+
+    service.keep_live_packages = True
+    assert service.configure_installation(config)
+    assert install_service.TEMP_FILES["live_packages"].is_file()
 
     service.cleanup()
     assert install_service.TEMP_FILES["start_calamares"].is_file()
@@ -510,6 +519,78 @@ def test_profile_installs_drivers_with_big_driver_manager_cli(profile_name) -> N
     assert "--root ${ROOT}" in entry["command"]
     assert "--pmconfig /opt/mhwd/pacman-mhwd.conf" in entry["command"]
     assert entry["timeout"] >= 600
+
+
+@pytest.mark.parametrize("profile_name", ["bigcommunity", "biglinux", "xivastudio"])
+def test_whiteouts_removed_after_unpack(profile_name) -> None:
+    profile = (
+        REPOSITORY
+        / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+        / profile_name
+    )
+    settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
+    steps = [
+        step for phase in settings["sequence"] for s in phase.values() for step in s
+    ]
+    instances = {instance["id"]: instance for instance in settings["instances"]}
+
+    assert steps.index("shellprocess@whiteouts") == steps.index("unpackfs") + 1
+    assert instances["whiteouts"]["config"] == "shellprocess_whiteouts.conf"
+
+    whiteouts = yaml.safe_load(
+        (profile / "modules/shellprocess_whiteouts.conf").read_text(encoding="utf-8")
+    )
+    assert whiteouts["dontChroot"] is True
+    assert whiteouts["script"] == [
+        {
+            "command": "-/usr/lib/biglinux-livecd/remove-whiteouts ${ROOT}",
+            "timeout": 600,
+        }
+    ]
+
+
+def test_whiteouts_remove_files_and_directories(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "usr/share/avatars/photos").mkdir(parents=True)
+    (root / "usr/share/avatars/photos/sky.png").write_text("", encoding="utf-8")
+    (root / "usr/share/applications").mkdir(parents=True)
+    (root / "usr/share/applications/old.desktop").write_text("", encoding="utf-8")
+    (root / "usr/share/applications/kept.desktop").write_text("", encoding="utf-8")
+    fake = tmp_path / "bin/find"
+    fake.parent.mkdir()
+    # Creating a 0:0 device needs root, so find reports what stat would print.
+    fake.write_text(
+        "#!/bin/bash\nprintf '%s\\0' '0:0 ./usr/share/avatars/photos'"
+        " '0:0 ./usr/share/applications/old.desktop'"
+        " '1:3 ./usr/share/applications/kept.desktop'\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    subprocess.run(
+        [
+            str(
+                REPOSITORY / "biglinux-livecd/usr/lib/biglinux-livecd/remove-whiteouts"
+            ),
+            str(root),
+        ],
+        env={"PATH": f"{fake.parent}:/usr/bin", "image": str(tmp_path)},
+        check=True,
+    )
+
+    assert not (root / "usr/share/avatars/photos").exists()
+    assert not (root / "usr/share/applications/old.desktop").exists()
+    assert (root / "usr/share/applications/kept.desktop").exists()
+
+
+def test_shellprocess_commands_use_only_calamares_variables() -> None:
+    """Guards: regression: Calamares reads every $word and ${word} as its own
+    variable, even inside single quotes, and fails the step on an unknown one."""
+    profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+    for conf in profiles.glob("*/modules/shellprocess_*.conf"):
+        for entry in yaml.safe_load(conf.read_text(encoding="utf-8"))["script"]:
+            command = entry["command"] if isinstance(entry, dict) else entry
+            names = re.findall(r"\$(?:\{([^}]*)\}|(\w+))", command.replace("$$", ""))
+            assert {braced or bare for braced, bare in names} <= {"ROOT", "USER"}, conf
 
 
 def test_xivastudio_still_installs_drivers_with_mhwd() -> None:
@@ -896,3 +977,96 @@ def check_luks_tuning(profile) -> None:
     # recorded passphrase must not abort an install that already partitioned.
     assert 'partition.get("mountPoint") in ("/", "/boot")' in module
     assert "leaving its keyslots alone" in module
+
+
+@pytest.mark.parametrize("profile_name", ["bigcommunity", "biglinux", "xivastudio"])
+def test_secureboot_follows_the_boot_loader(profile_name) -> None:
+    profile = (
+        REPOSITORY
+        / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+        / profile_name
+    )
+    settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
+    steps = [
+        step for phase in settings["sequence"] for s in phase.values() for step in s
+    ]
+    # grub_crypt copies an unsigned GRUB over the fallback loader.
+    assert steps.index("shellprocess@secureboot") == (
+        steps.index("shellprocess@grub_crypt") + 1
+    )
+    assert steps.index("bootloader") < steps.index("shellprocess@secureboot")
+    secureboot = yaml.safe_load(
+        (profile / "modules/shellprocess_secureboot.conf").read_text(encoding="utf-8")
+    )
+    assert secureboot["script"][0]["command"] == (
+        "/usr/lib/biglinux-livecd/secureboot-install ${ROOT}"
+    )
+
+
+SECUREBOOT_ON = b"\x06\x00\x00\x00\x01"
+SECUREBOOT_OFF = b"\x06\x00\x00\x00\x00"
+DISABLE = "/usr/bin/systemctl disable big-secureboot-status.service"
+REMOVE = "/usr/bin/pacman -Rn --noconfirm --noscriptlet big-secureboot"
+
+
+def run_secureboot_install(tmp_path: Path, state, package: bool):
+    """Run secureboot-install over a fake root; what it ran in the chroot."""
+    root = tmp_path / "root"
+    (root / "usr/bin").mkdir(parents=True)
+    if package:
+        (root / "usr/bin/big-secureboot").write_text("", encoding="utf-8")
+        (root / "usr/bin/big-secureboot").chmod(0o755)
+    efivars = tmp_path / "efivars"
+    efivars.mkdir()
+    if state is not None:
+        (efivars / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(state)
+    log = tmp_path / "chroot.log"
+    log.touch()
+    fake = tmp_path / "bin/chroot"
+    fake.parent.mkdir()
+    fake.write_text(
+        f'#!/bin/bash\nroot=$1\nshift\nprintf "%s\\n" "$*" >>{log}\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    script = REPOSITORY / "biglinux-livecd/usr/lib/biglinux-livecd/secureboot-install"
+    result = subprocess.run(
+        [str(script), str(root)],
+        env={"PATH": f"{fake.parent}:/usr/bin", "secureboot_efivars": str(efivars)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, log.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    ("state", "package", "expected"),
+    [
+        (SECUREBOOT_ON, True, ["/usr/bin/big-secureboot enable"]),
+        # Removed without its scriptlet, which would take out the loaders of
+        # another BigLinux on the same EFI system partition.
+        (SECUREBOOT_OFF, True, [DISABLE, REMOVE]),
+        # BIOS, or firmware without Secure Boot.
+        (None, True, [DISABLE, REMOVE]),
+        (SECUREBOOT_OFF, False, []),
+    ],
+)
+def test_secureboot_follows_the_firmware(tmp_path: Path, state, package, expected):
+    assert run_secureboot_install(tmp_path, state, package) == (0, expected)
+
+
+@pytest.mark.parametrize(
+    ("state", "package"),
+    [
+        # The installed system would not start.
+        (SECUREBOOT_ON, False),
+        (b"\x06\x00\x00\x00\x07", True),
+        (b"\x06\x00\x00\x00", True),
+    ],
+)
+def test_secureboot_refuses_what_would_not_start(tmp_path: Path, state, package):
+    returncode, ran = run_secureboot_install(tmp_path, state, package)
+
+    assert returncode != 0
+    assert ran == []

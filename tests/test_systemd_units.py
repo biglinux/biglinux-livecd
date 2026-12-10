@@ -81,7 +81,7 @@ def test_language_suggestion_unit_is_valid_for_staged_payload(
     assert wanted_unit.readlink() == Path("../biglinux-language-suggestion.service")
 
 
-def test_integrity_check_starts_at_boot_with_the_lowest_priority(
+def test_integrity_check_starts_with_the_wizard(
     tmp_path: Path,
 ) -> None:
     verify_staged_unit(
@@ -90,30 +90,32 @@ def test_integrity_check_starts_at_boot_with_the_lowest_priority(
         "/usr/bin/biglinux-verify-md5sum",
         "usr/bin/biglinux-verify-md5sum",
     )
+    verify_staged_unit(
+        tmp_path,
+        "biglinux-integrity-check.timer",
+        "/usr/bin/biglinux-verify-md5sum",
+        "usr/bin/biglinux-verify-md5sum",
+    )
     preset = (
         PACKAGE / "usr/lib/systemd/system-preset/50-biglinux-livecd.preset"
     ).read_text(encoding="utf-8")
-    assert "enable biglinux-integrity-check.service" in preset
-    assert "biglinux-integrity-check.path" not in preset
+    assert "biglinux-integrity-check" not in preset
     assert "disable systemd-networkd-wait-online.service" in preset
-    assert not (
-        PACKAGE
-        / "usr/lib/systemd/system/graphical.target.wants/biglinux-integrity-check.path"
-    ).exists()
-    # Started with the session instead of when the installer asks for the
-    # result, so the wait dialog only shows up on media slow enough that the
-    # check is still running by then.
-    wanted_unit = (
-        PACKAGE
-        / "usr/lib/systemd/system/graphical.target.wants/biglinux-integrity-check.service"
+    # Reading the image during boot competes with the wizard for the USB
+    # stick: the wizard starts it as it appears, the timer where it did not.
+    assert not list(
+        PACKAGE.glob("usr/lib/systemd/system/*.wants/biglinux-integrity-check.*")
     )
-    assert wanted_unit.is_symlink()
-    assert wanted_unit.readlink() == Path("../biglinux-integrity-check.service")
+    startbiglive = (PACKAGE / "usr/bin/startbiglive").read_text(encoding="utf-8")
+    assert "systemctl start --no-block biglinux-integrity-check.timer" in startbiglive
+    services = (PACKAGE / "usr/share/biglinux/livecd/services.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"start", "--no-block", "biglinux-integrity-check.service"' in services
     unit = (
         PACKAGE / "usr/lib/systemd/system/biglinux-integrity-check.service"
     ).read_text(encoding="utf-8")
-    assert "WantedBy=graphical.target" in unit
-    # As a oneshot it held graphical.target for the whole check.
+    assert "[Install]" not in unit
     assert "\nType=exec\n" in unit
     # Ordered after graphical.target it waited for network-online.target too.
     assert "\nAfter=local-fs.target display-manager.service\n" in unit
@@ -124,4 +126,11 @@ def test_integrity_check_starts_at_boot_with_the_lowest_priority(
     assert "IOSchedulingClass=idle" in unit
     assert "IOSchedulingPriority=7" in unit
     assert "IOWeight=1" in unit
+    # The session's latency target throttles the check only while the session
+    # reads the media.
+    session_slice = (
+        PACKAGE / "usr/lib/systemd/system/user.slice.d/biglinux-livecd-media.conf"
+    ).read_text(encoding="utf-8")
+    assert "\nIODeviceLatencyTargetSec=/run/miso/bootmnt 10ms\n" in session_slice
     assert "ConditionPathExists=/livefs-pkgs.txt" in unit
+    assert "ConditionPathExists=!/run/biglinux-live/integrity/failed" in unit
