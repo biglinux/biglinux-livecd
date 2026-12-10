@@ -99,7 +99,12 @@ rebuild() {
 		cp -- "$database/install" "$stage/.INSTALL"
 		metadata+=(.INSTALL)
 	fi
-	section "$database/files" FILES >"$stage/files"
+	# A database entry gone meanwhile (a live transaction) would give a package
+	# without its files: the repositories fallback takes it instead.
+	if ! section "$database/files" FILES >"$stage/files" || [[ ! -s $stage/files ]]; then
+		rm -rf -- "$stage"
+		return 1
+	fi
 	# File capabilities are part of what some packages install.
 	tar --create --file "$2/$1.pkg.tar" --no-recursion --numeric-owner \
 		--xattrs --xattrs-include=security.capability \
