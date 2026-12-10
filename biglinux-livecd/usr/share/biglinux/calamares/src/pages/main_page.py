@@ -44,6 +44,9 @@ class MainPage(Gtk.Box):
         self.logger = logging.getLogger(__name__)
         self.system_service = system_service
         self.install_service = install_service
+        # The programs added in the live session, found while the page was
+        # not shown.
+        self._unshown_live_packages: list[str] | None = None
 
         self.add_css_class("main-page")
 
@@ -255,9 +258,12 @@ class MainPage(Gtk.Box):
 
     def _show_live_packages(self, packages):
         """Offer to keep the programs installed in this live session."""
-        # An answer that arrives after the page was left is no offer.
+        # An answer that arrives after the page was left is no offer yet: it
+        # is made when the page shows again.
         if not self.get_mapped():
+            self._unshown_live_packages = packages
             return GLib.SOURCE_REMOVE
+        self._unshown_live_packages = None
         shown = ", ".join(packages[:LIVE_PACKAGES_SHOWN])
         if len(packages) > LIVE_PACKAGES_SHOWN:
             shown += ", …"
@@ -325,6 +331,8 @@ class MainPage(Gtk.Box):
         ):
             self.reset_button_state(self.installation_card.action_button, _("Install"))
         announce(self, _("Main page: choose Maintenance, Installation, or Minimal"))
+        if self._unshown_live_packages:
+            GLib.idle_add(self._show_live_packages, self._unshown_live_packages)
 
     def cleanup(self):
         self.logger.debug("MainPage cleanup")
