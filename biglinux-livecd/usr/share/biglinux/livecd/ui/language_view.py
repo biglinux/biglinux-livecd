@@ -123,7 +123,7 @@ def _kokoro_command(voice: str, language: str, text: str, output: str) -> list[s
     ]
 
 
-def _voice_config_for_locale(locale_code):
+def voice_config_for_locale(locale_code):
     """Look up TTS voice config for a locale, with fallback chain."""
     if locale_code in _VOICE_MAP:
         return _VOICE_MAP[locale_code]
@@ -351,7 +351,7 @@ class LanguageView(Adw.Bin):
         if selected != Gtk.INVALID_LIST_POSITION:
             item = selection_model.get_item(selected)
             if item:
-                engine, voice, lang_code = _voice_config_for_locale(item.code)
+                engine, voice, lang_code = voice_config_for_locale(item.code)
                 if engine == "kokoro":
                     set_speak_voice(voice, lang_code)
         # Voice preview is off by default until user activates accessibility
@@ -481,7 +481,7 @@ class LanguageView(Adw.Bin):
         tasks = []
         favorites = {"en_US": 0, "pt_BR": 1, "es_ES": 2}
         for item in language_data:
-            engine, voice, lang_code = _voice_config_for_locale(item.code)
+            engine, voice, lang_code = voice_config_for_locale(item.code)
             if engine != "kokoro":
                 continue
             parts = item.name.split(" - ", 1)
@@ -593,6 +593,9 @@ class LanguageView(Adw.Bin):
             self._focus_selected_item()
 
     def _focus_selected_item(self):
+        # Another page may have been shown since this callback was queued.
+        if not self.get_mapped():
+            return GLib.SOURCE_REMOVE
         selected = self.selection_model.get_selected()
         if selected != Gtk.INVALID_LIST_POSITION:
             self.grid_view.scroll_to(selected, Gtk.ListScrollFlags.FOCUS, None)

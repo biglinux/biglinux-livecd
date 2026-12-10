@@ -15,6 +15,7 @@ from accessibility import (
     ensure_orca_disabled,
     is_accessibility_enabled,
     set_accessibility_enabled,
+    set_speak_voice,
     speak,
 )
 from config import SetupConfig
@@ -22,7 +23,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk
 from logging_config import get_logger
 from services import SystemService
 from translations import _, set_language
-from ui.language_view import LanguageView
+from ui.language_view import LanguageView, voice_config_for_locale
 
 logger = get_logger()
 
@@ -753,10 +754,15 @@ class AppWindow(Adw.ApplicationWindow):
                 lang_code = self.config.language.url_params.get("lang")
                 self._submit_system_update(self._set_speechd_language, lang_code)
             elif self.previous_setup:
+                saved = self.previous_setup.state["big_language"]
                 self._submit_system_update(
-                    self._set_speechd_language,
-                    self.previous_setup.state["big_language"].split("_")[0],
+                    self._set_speechd_language, saved.split("_")[0]
                 )
+                # The wizard's own voice too, which the hidden language page
+                # sets only when a language is chosen there.
+                engine, voice, lang_code = voice_config_for_locale(saved)
+                if engine == "kokoro":
+                    set_speak_voice(voice, lang_code)
             lang_view = self.stack.get_child_by_name("language")
             if isinstance(lang_view, LanguageView):
                 lang_view.enable_voice_preview()
