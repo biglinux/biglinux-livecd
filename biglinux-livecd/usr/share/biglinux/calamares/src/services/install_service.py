@@ -18,6 +18,7 @@ from ..infrastructure import (
     ensure_directory,
     get_command_output,
     read_text_file,
+    start_as_live_user,
     write_text_file,
 )
 from .system_service import SystemService
@@ -199,12 +200,19 @@ pacman:
         return self.configure_installation(config)
 
     def start_maintenance_tool(self, tool_name: str) -> bool:
-        commands = {
+        root_commands = {
             "grub_restore": ["/usr/bin/biglinux-grub-restore"],
-            "timeshift": ["/usr/bin/timeshift-launcher"],
             "efi_manager": ["/usr/bin/bigsudo", "QEFIEntryManager"],
         }
-        command = commands.get(tool_name)
+        # The snapshot window asks for root itself (pkexec) and needs the live
+        # user's session.
+        live_user_commands = {"snapshots": ["/usr/bin/big-btrfs-snapshot-gtk"]}
+        if tool_name in live_user_commands:
+            if start_as_live_user(live_user_commands[tool_name]):
+                return True
+            self.logger.error("Could not start %s as the live user", tool_name)
+            return False
+        command = root_commands.get(tool_name)
         if command is None:
             self.logger.error("Unknown maintenance tool: %s", tool_name)
             return False

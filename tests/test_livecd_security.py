@@ -421,7 +421,6 @@ def test_live_state_defaults_publish_plasma_contract(tmp_path: Path) -> None:
     legacy_desktop = tmp_path / "etc/big_desktop_changed"
     state_directory.mkdir()
     default_config.mkdir(parents=True)
-    (default_config / "display-profile").write_text("stale", encoding="utf-8")
     result = run_bash(
         """
 source "$LIVE_STATE"
@@ -452,7 +451,6 @@ install_live_state_defaults
     assert (default_config / "desktop").read_text(encoding="utf-8") == "classic"
     assert legacy_theme.read_text(encoding="utf-8") == "biglinux"
     assert legacy_desktop.read_text(encoding="utf-8") == "classic"
-    assert not (default_config / "display-profile").exists()
 
 
 def test_startbiglive_prepares_plasma_defaults_before_session() -> None:

@@ -27,6 +27,7 @@ from .subprocesses import (
     get_command_output,
     pacman_query_installed,
     pacman_required_by,
+    start_as_live_user,
 )
 
 __all__ = [
@@ -52,4 +53,5 @@ __all__ = [
     "get_command_output",
     "pacman_query_installed",
     "pacman_required_by",
+    "start_as_live_user",
 ]

@@ -1,14 +1,11 @@
 # ui/theme_view.py
 
-from dataclasses import dataclass
-
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import os
 
-from accessibility import announce, is_accessibility_enabled, speak
 from gi.repository import Gdk, GdkPixbuf, GLib, GObject, Gtk, Pango
 from logging_config import get_logger
 from services import SystemService
@@ -16,27 +13,6 @@ from translations import _
 from ui.base_view import BaseItemView
 
 logger = get_logger()
-
-
-@dataclass(frozen=True)
-class ThemeRuntimeState:
-    contrast_available: bool
-    is_virtual_machine: bool
-
-    @classmethod
-    def detect(
-        cls, system_service: SystemService, simplified_mode: bool
-    ) -> "ThemeRuntimeState":
-        return cls(
-            contrast_available=(
-                False
-                if simplified_mode
-                else system_service.check_enhanced_contrast_availability()
-            ),
-            is_virtual_machine=(
-                False if simplified_mode else system_service.is_virtual_machine()
-            ),
-        )
 
 
 class ThemeListItem(GObject.Object):
@@ -57,25 +33,10 @@ class ThemeView(BaseItemView):
     def __init__(
         self,
         system_service: SystemService,
-        runtime_state: ThemeRuntimeState,
         simplified_mode: bool = False,
         **kwargs,
     ):
-        self.contrast_switch: Gtk.Switch | None = None
-        self._system_service = system_service  # Store reference for ICC callbacks
         self.simplified_mode = simplified_mode
-
-        # Contrast toggle disabled in simplified mode (GNOME/XFCE/Cinnamon)
-        if simplified_mode:
-            desktop_env = system_service.get_desktop_environment()
-            logger.info(f"ThemeView simplified mode - Desktop: {desktop_env}")
-            self.contrast_available = False
-            logger.info(f"Contrast disabled in simplified mode for {desktop_env}")
-        else:
-            self.contrast_available = runtime_state.contrast_available
-            logger.info(f"Contrast available in full mode: {self.contrast_available}")
-
-        self.default_contrast_state = not runtime_state.is_virtual_machine
 
         # Call the parent's __init__ which will build the UI
         super().__init__(system_service=system_service, **kwargs)
@@ -104,167 +65,9 @@ class ThemeView(BaseItemView):
             self.flow_box.set_vexpand(True)
             self.flow_box.set_valign(Gtk.Align.END)
 
-        # --- Settings Section (Bottom) ---
-        if self.contrast_available:
-            self.settings_title_label = Gtk.Label(
-                label=_("Settings"), halign=Gtk.Align.CENTER
-            )
-            self.settings_title_label.add_css_class("title-2")
-            self.settings_title_label.set_vexpand(True)
-            self.settings_title_label.set_valign(Gtk.Align.END)
-            self.main_box.append(self.settings_title_label)
-
-            settings_box = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL,
-                spacing=12,
-                vexpand=True,
-                halign=Gtk.Align.CENTER,
-                valign=Gtk.Align.START,
-            )
-            self.main_box.append(settings_box)
-
-            self._create_contrast_card(settings_box)
-
         return root_widget
 
-    def _retranslate_ui(self):
-        """Updates all translatable text in the theme view."""
-        super()._retranslate_ui()  # Retranslate the main title from BaseItemView
-
-        if self.contrast_available:
-            if hasattr(self, "settings_title_label"):
-                self.settings_title_label.set_label(_("Settings"))
-            if hasattr(self, "contrast_title_label"):
-                self.contrast_title_label.set_label(_("Image quality"))
-            if hasattr(self, "contrast_subtitle_label"):
-                self.contrast_subtitle_label.set_label(_("Enable enhanced contrast"))
-
-    def _create_contrast_card(self, parent_box):
-        contrast_card = Gtk.Box(css_classes=["settings-card"])
-        contrast_card.set_focusable(True)
-        contrast_card.update_property(
-            [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
-            [
-                _("Image quality"),
-                _("Enable enhanced contrast")
-                + " — "
-                + _("press Enter or Space to toggle"),
-            ],
-        )
-        try:
-            cursor = Gdk.Cursor.new_from_name("pointer", None)
-            contrast_card.set_cursor(cursor)
-        except Exception:
-            pass
-        # Keyboard activation: Enter / Space toggles switch
-        card_key_ctl = Gtk.EventControllerKey.new()
-        card_key_ctl.connect("key-pressed", self._on_settings_card_key, None)
-        contrast_card.add_controller(card_key_ctl)
-        parent_box.append(contrast_card)
-
-        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=15)
-        contrast_card.append(content)
-
-        icon = Gtk.Image.new_from_icon_name("image-x-generic-symbolic")
-        icon.set_pixel_size(32)
-        icon.set_valign(Gtk.Align.CENTER)
-        content.append(icon)
-
-        text_vbox = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, hexpand=True, spacing=2
-        )
-        content.append(text_vbox)
-
-        self.contrast_title_label = Gtk.Label(
-            label=_("Image quality"), xalign=0, css_classes=["title-4"]
-        )
-        self.contrast_subtitle_label = Gtk.Label(
-            label=_("Enable enhanced contrast"), xalign=0
-        )
-        text_vbox.append(self.contrast_title_label)
-        text_vbox.append(self.contrast_subtitle_label)
-
-        self.contrast_switch = Gtk.Switch(
-            valign=Gtk.Align.CENTER, active=self.default_contrast_state
-        )
-        self.contrast_switch.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            [_("Image quality")],
-        )
-        # Connect callback to apply ICC profile immediately when switch state changes
-        self.contrast_switch.connect("notify::active", self._on_contrast_switch_toggled)
-        content.append(self.contrast_switch)
-
-        controller = Gtk.GestureClick.new()
-        controller.connect(
-            "released", self._on_settings_card_clicked, self.contrast_switch
-        )
-        contrast_card.add_controller(controller)
-
-    def _on_settings_card_clicked(self, gesture, n_press, x, _y, switch):
-        if n_press == 1:
-            switch.set_active(not switch.get_active())
-            if is_accessibility_enabled():
-                label = self._label_for_switch(switch)
-                state_msg = _("enabled") if switch.get_active() else _("disabled")
-                speak(f"{label}, {state_msg}")
-
-    def _on_settings_card_key(self, controller, keyval, keycode, state, _data):
-        """Toggle the switch inside a settings card via Enter or Space."""
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
-            card = controller.get_widget()
-            switch = self._find_switch_in_widget(card)
-            if switch:
-                switch.set_active(not switch.get_active())
-                state_msg = _("enabled") if switch.get_active() else _("disabled")
-                announce(self, state_msg)
-                if is_accessibility_enabled():
-                    label = self._label_for_switch(switch)
-                    speak(f"{label}, {state_msg}")
-                return True
-        return False
-
-    def _find_switch_in_widget(self, widget):
-        """Find a Gtk.Switch inside a widget tree."""
-        child = widget.get_first_child()
-        while child:
-            if isinstance(child, Gtk.Switch):
-                return child
-            inner = (
-                child.get_first_child() if hasattr(child, "get_first_child") else None
-            )
-            while inner:
-                if isinstance(inner, Gtk.Switch):
-                    return inner
-                inner = inner.get_next_sibling()
-            child = child.get_next_sibling()
-        return None
-
-    def _label_for_switch(self, switch):
-        """Return the label text for a given switch."""
-        if switch is self.contrast_switch:
-            return _("Image quality")
-        return ""
-
     # --- Implementation of BaseItemView abstract methods ---
-
-    def _select_first_and_announce(self):
-        """Override to include the enhanced contrast state in announcement."""
-        first_child = self.flow_box.get_first_child()
-        if first_child:
-            self.flow_box.select_child(first_child)
-            self.grab_focus()
-        self._suppress_speak = False
-        if is_accessibility_enabled():
-            text = self.get_title() or ""
-            if self.contrast_available and self.contrast_switch:
-                state = (
-                    _("enabled") if self.contrast_switch.get_active() else _("disabled")
-                )
-                text += f". {_('Image quality')}, {state}"
-            if text:
-                speak(text)
-        return GLib.SOURCE_REMOVE
 
     def get_title(self) -> str:
         if self.simplified_mode:
@@ -363,16 +166,3 @@ class ThemeView(BaseItemView):
         box.append(label)
 
         return box
-
-    def is_contrast_enabled(self) -> bool:
-        if self.contrast_switch:
-            return self.contrast_switch.get_active()
-        return False
-
-    def _on_contrast_switch_toggled(self, switch, _param):
-        """Called immediately when the ICC profile switch state changes."""
-        enabled = switch.get_active()
-        logger.info(
-            f"ICC profile switch toggled: {'enabled' if enabled else 'disabled'}"
-        )
-        self._system_service.apply_icc_profile_settings(enabled)

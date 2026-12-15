@@ -13,7 +13,6 @@ readonly live_keyboard_file=/tmp/big_keyboard
 readonly live_gnome_layout_file=/tmp/big_gnome_layout
 readonly live_gnome_settings_file=/tmp/big_gnome_settings
 readonly live_gnome_app_settings_file=/tmp/big_gnome_app_settings
-readonly live_display_profile_file=/tmp/big_improve_display
 declare -a temporary_files=()
 created_temporary_file=
 root_mount=
@@ -448,7 +447,6 @@ main() {
 	gnome_settings_source=$(current_gnome_settings_source /home)
 	copy_gnome_settings_to_homes "$gnome_settings_source"
 	copy_gnome_app_settings_to_homes "$live_gnome_app_settings_file"
-	copy_live_config "$live_display_profile_file" "$config_directory/display-profile"
 	printf '%s\n' 'BigLinux installation setup completed successfully'
 }
 

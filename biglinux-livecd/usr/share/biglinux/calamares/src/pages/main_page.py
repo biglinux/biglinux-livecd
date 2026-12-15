@@ -6,8 +6,6 @@ Initial page with three main options: Maintenance, Installation, and Minimal
 """
 
 import logging
-import os
-import subprocess
 import threading
 
 import gi
@@ -17,6 +15,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, GLib, GObject, Gtk
 
+from ..infrastructure import start_as_live_user
 from ..infrastructure.accessibility import announce, set_label
 from ..infrastructure.i18n import _
 from ..infrastructure.widgets import create_option_card
@@ -79,58 +78,16 @@ class MainPage(Gtk.Box):
             description2=description2,
         )
 
-    def _get_normal_user(self):
-        """Detect normal user by finding the first folder in /home."""
-        try:
-            home_dirs = [
-                d
-                for d in os.listdir("/home")
-                if os.path.isdir(os.path.join("/home", d))
-            ]
-            if home_dirs:
-                return home_dirs[0]
-        except Exception as e:
-            self.logger.warning(f"Failed to detect normal user: {e}")
-        return None
-
     def _on_forum_link_activated(self, label, uri):
-        """Handle forum link click - open with normal user, not root."""
-        user = self._get_normal_user()
+        """Open the forum as the live user; the default handler would run as root."""
         if uri != "https://forum.biglinux.com.br" and not uri.startswith(
             "https://forum.biglinux.com.br/"
         ):
             self.logger.warning("Refusing an untrusted external link: %s", uri)
             return True
 
-        try:
-            if user:
-                if not user.replace("_", "").replace("-", "").isalnum():
-                    self.logger.warning("Refusing an invalid desktop user: %s", user)
-                    return True
-                subprocess.Popen(
-                    [
-                        "/usr/bin/runuser",
-                        "-u",
-                        user,
-                        "--",
-                        "/usr/bin/xdg-open",
-                        "--",
-                        uri,
-                    ],
-                    start_new_session=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            else:
-                # Fallback to direct open
-                subprocess.Popen(
-                    ["xdg-open", uri],
-                    start_new_session=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-        except Exception as e:
-            self.logger.error(f"Failed to open forum link: {e}")
+        if not start_as_live_user(["/usr/bin/xdg-open", "--", uri]):
+            self.logger.error("Failed to open forum link as the live user")
 
         # Return True to prevent default handler from opening the link as root
         return True

@@ -11,14 +11,12 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 LIVECD_SRC = REPOSITORY / "biglinux-livecd/usr/share/biglinux/livecd"
 sys.path.insert(0, str(LIVECD_SRC))
 
-from config import SetupConfig  # noqa: E402
 from services import SystemService  # noqa: E402
 
 CHOICES = {
     "big_keyboard": "br",
     "big_desktop_changed": "startkde-biglinux classic",
     "big_desktop_theme": "breeze",
-    "big_improve_display": "enabled",
 }
 
 
@@ -59,7 +57,7 @@ def finish_wizard(service: SystemService, live: Path) -> None:
     service.apply_language_settings("pt_BR", "America/Sao_Paulo")
     for name, content in CHOICES.items():
         (live / name).write_text(content, encoding="utf-8")
-    service.finalize_setup(SetupConfig(enable_enhanced_contrast=True))
+    service.finalize_setup()
 
 
 def new_boot(live: Path) -> None:
