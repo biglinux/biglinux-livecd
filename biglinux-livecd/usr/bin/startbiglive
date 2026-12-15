@@ -395,7 +395,11 @@ _run_in_kwin() {
 	local session_command=$1
 	shift
 	local -a launcher=("$@")
-	local -a kwin_args=(--drm --no-lockscreen --xwayland)
+	# No Xwayland: everything run here is a Wayland client. Xwayland would
+	# hand DISPLAY to the GPU drivers those clients load, and the NVIDIA
+	# Vulkan driver opens that display when its kernel module is not loaded,
+	# waiting on an Xwayland that waits on the same driver.
+	local -a kwin_args=(--drm --no-lockscreen)
 	local kwin_pid
 
 	_detect_multi_gpu
@@ -476,6 +480,7 @@ _start_kwin_wizard() {
 #   1. Default hardware rendering
 #   2. Multi-GPU: force copy mode + simple KMS + Mesa EGL if NVIDIA present
 #   3. Software rendering via llvmpipe
+# --no-x11 for the reason _run_in_kwin leaves Xwayland out.
 # Returns 0 if the wizard completed, 1 if mutter could not start at all
 #-------------------------------------------------------------------------------
 _start_mutter_wizard() {
@@ -491,7 +496,7 @@ _start_mutter_wizard() {
 
 	# Attempt 1: hardware-accelerated rendering (default)
 	_log "Starting mutter (hardware rendering)..."
-	mutter --wayland "$wizard_cmd" &
+	mutter --wayland --no-x11 "$wizard_cmd" &
 	mutter_pid=$!
 
 	sleep 3
@@ -515,7 +520,7 @@ _start_mutter_wizard() {
 		fi
 
 		env "${env_vars[@]}" \
-			mutter --wayland "$wizard_cmd" &
+			mutter --wayland --no-x11 "$wizard_cmd" &
 		mutter_pid=$!
 
 		sleep 3
@@ -535,7 +540,7 @@ _start_mutter_wizard() {
 
 	LIBGL_ALWAYS_SOFTWARE=1 \
 		GALLIUM_DRIVER=llvmpipe \
-		mutter --wayland "$wizard_cmd" &
+		mutter --wayland --no-x11 "$wizard_cmd" &
 	mutter_pid=$!
 
 	sleep 3
