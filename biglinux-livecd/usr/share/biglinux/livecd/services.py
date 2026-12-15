@@ -516,6 +516,9 @@ class SystemService:
         try:
             snapshot = json.loads(read_text(self.setup_snapshot_file))
             state = snapshot["state"]
+            if isinstance(state, dict):
+                # Saved while the setup still offered the contrast option.
+                state.pop("big_improve_display", None)
             timezone = snapshot["timezone"]
             build = snapshot["build"]
             if not (

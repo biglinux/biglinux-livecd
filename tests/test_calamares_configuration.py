@@ -1086,6 +1086,7 @@ def test_live_user_launch_uses_the_users_home(monkeypatch) -> None:
     monkeypatch.setenv("BIGLINUX_LIVE_USER", "live")
     monkeypatch.setattr(subprocesses.pwd, "getpwnam", lambda _name: account)
     monkeypatch.setattr(subprocesses.subprocess, "Popen", FakeProcess)
+    monkeypatch.setattr(subprocesses.os, "access", lambda _path, _mode: True)
 
     assert subprocesses.start_as_live_user(["/usr/bin/xdg-open", "--", "https://x"])
     assert started == [

@@ -85,6 +85,24 @@ def test_reuse_restores_live_state(monkeypatch, tmp_path: Path) -> None:
     assert ["setxkbmap", "br"] in commands
 
 
+def test_snapshot_with_the_retired_contrast_choice_is_reused(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Guards: persisted format: a snapshot saved with the contrast option still loads."""
+    service, live, _ = live_service(monkeypatch, tmp_path)
+    finish_wizard(service, live)
+    snapshot_file = Path(service.setup_snapshot_file)
+    snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+    snapshot["state"]["big_improve_display"] = "enabled"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    new_boot(live)
+
+    service, live, _ = live_service(monkeypatch, tmp_path)
+    previous = service.load_previous_setup()
+    assert previous is not None
+    assert "big_improve_display" not in previous.state
+
+
 def test_failed_reuse_puts_back_this_boot_state(monkeypatch, tmp_path: Path) -> None:
     (tmp_path / "build").write_text("2026-10-03-05-00-20-00", encoding="utf-8")
     service, live, _ = live_service(monkeypatch, tmp_path)
