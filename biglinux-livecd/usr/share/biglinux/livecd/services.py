@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from typing import List, Tuple
 
-from config import PreviousSetup, SetupConfig
+from config import PreviousSetup
 from desktop_theme import (
     apply_packaged_theme,
     available_theme_names,
@@ -71,7 +71,6 @@ class SystemService:
         self.gnome_settings_state_file = "/tmp/big_gnome_settings"
         self.gnome_app_settings_state_file = "/tmp/big_gnome_app_settings"
         self.theme_state_file = "/tmp/big_desktop_theme"
-        self.display_profile_state_file = "/tmp/big_improve_display"
         self._gnome_input_sources: str | None = None
 
         # The home outlives the boot on persistent media and /tmp does not, so
@@ -88,7 +87,6 @@ class SystemService:
             self.gnome_settings_state_file,
             self.gnome_app_settings_state_file,
             self.theme_state_file,
-            self.display_profile_state_file,
         )
         self._timezone = ""
         # Persistent media, as the live hook mounts it. The hook names the
@@ -423,7 +421,7 @@ class SystemService:
         """Apply an allowlisted light or dark desktop theme."""
         return apply_simple_desktop_theme(self, theme)
 
-    def finalize_setup(self, config: SetupConfig):
+    def finalize_setup(self):
         """
         Performs final setup steps, including creating flag files.
 
@@ -434,7 +432,6 @@ class SystemService:
             /tmp/big_desktop_theme    -> /etc/big-default-config/theme
             /tmp/big_desktop_changed  -> /etc/big-default-config/desktop
             /tmp/big_gnome_layout     -> /etc/big-default-config/gnome-layout
-            /tmp/big_improve_display  -> /etc/big-default-config/display-profile
             /tmp/big_gnome_settings   -> /etc/big-default-config/gnome-settings
                                          (also /etc/skel/.config/dconf/settings.gnome)
 
@@ -450,7 +447,6 @@ class SystemService:
         """
         logger.info("Finalizing setup...")
 
-        self._finalize_display_profile(config.enable_enhanced_contrast)
         self._save_setup_snapshot()
         # The portals the wizard started speak to its compositor and abort when
         # it goes away; the desktop session starts its own.
@@ -520,6 +516,9 @@ class SystemService:
         try:
             snapshot = json.loads(read_text(self.setup_snapshot_file))
             state = snapshot["state"]
+            if isinstance(state, dict):
+                # Saved while the setup still offered the contrast option.
+                state.pop("big_improve_display", None)
             timezone = snapshot["timezone"]
             build = snapshot["build"]
             if not (
@@ -573,11 +572,7 @@ class SystemService:
         # since; only the system's keymap may be missing.
         if "big_keyboard" in previous.state:
             self._apply_system_keymap(previous.state["big_keyboard"])
-        self.finalize_setup(
-            SetupConfig(
-                enable_enhanced_contrast="big_improve_display" in previous.state,
-            )
-        )
+        self.finalize_setup()
         return True
 
     def old_system_layers(self) -> list[str]:
@@ -635,20 +630,6 @@ class SystemService:
             ["rm", "-rf", "--one-file-system", "--", *layers], as_root=True
         )
 
-    def _finalize_display_profile(self, is_enabled: bool) -> None:
-        action = "enable" if is_enabled else "disable"
-        if is_enabled:
-            self._write_live_state_file(self.display_profile_state_file, "enabled")
-        else:
-            self._remove_live_state_file(self.display_profile_state_file)
-        # Before the wizard's KWin is killed: kscreen-doctor, which the script
-        # runs, aborts when its compositor goes away under it.
-        self._run_command(
-            ["/usr/bin/icc_profile_apply", action],
-            as_root=False,
-            wait_for_completion=True,
-        )
-
     def get_desktop_image_path(self, layout_name: str) -> str:
         if self.get_desktop_environment() == "GNOME":
             return os.path.join(self.gnome_layouts_icons_path, f"{layout_name}.svg")
@@ -663,74 +644,6 @@ class SystemService:
             for entry in self._get_gnome_layout_catalog()
         }
         return display_names.get(layout_name, layout_name)
-
-    def apply_icc_profile_settings(self, enabled: bool):
-        """
-        Applies ICC profile configuration immediately.
-        This is called when a theme is selected, based on the switch state.
-        """
-        if enabled:
-            logger.info("Applying ICC profile enabled settings...")
-            self._write_live_state_file(self.display_profile_state_file, "enabled")
-            self._run_command(
-                ["/usr/bin/icc_profile_apply", "enable"],
-                as_root=False,
-            )
-        else:
-            logger.info("Applying ICC profile disabled settings...")
-            self._remove_live_state_file(self.display_profile_state_file)
-            self._run_command(
-                ["/usr/bin/icc_profile_apply", "disable"],
-                as_root=False,
-            )
-
-    def check_enhanced_contrast_availability(self) -> bool:
-        """Checks for the AppleRGB ICC profile and if running on Wayland."""
-        icc_profile_exists = os.path.exists("/usr/share/color/icc/colord/ECI-RGBv1.icc")
-        logger.debug(f"ICC profile exists: {icc_profile_exists}")
-
-        # Check if running on Wayland (works for GNOME, KDE, etc)
-        wayland_running = False
-
-        # Method 1: Check XDG_SESSION_TYPE environment variable
-        session_type = os.environ.get("XDG_SESSION_TYPE", "").lower()
-        logger.debug(f"XDG_SESSION_TYPE: {session_type}")
-        if session_type == "wayland":
-            wayland_running = True
-
-        # Method 2: Check if WAYLAND_DISPLAY is set
-        wayland_display = os.environ.get("WAYLAND_DISPLAY", "")
-        logger.debug(f"WAYLAND_DISPLAY: {wayland_display}")
-        if not wayland_running and wayland_display:
-            wayland_running = True
-
-        # Method 3: Check for compositor processes (fallback)
-        if not wayland_running:
-            try:
-                # Check for kwin_wayland (KDE) or gnome-shell on Wayland
-                result = subprocess.run(
-                    ["pgrep", "-x", "kwin_wayland"], capture_output=True, check=False
-                )
-                wayland_running = result.returncode == 0
-            except FileNotFoundError:
-                pass
-
-        logger.info(
-            f"Enhanced contrast availability: ICC={icc_profile_exists}, Wayland={wayland_running}, Result={icc_profile_exists and wayland_running}"
-        )
-        return icc_profile_exists and wayland_running
-
-    def is_virtual_machine(self) -> bool:
-        """Checks if the system is running inside a virtual machine using systemd-detect-virt."""
-        try:
-            # systemd-detect-virt returns 0 if in a VM, 1 otherwise.
-            result = subprocess.run(
-                ["systemd-detect-virt"], capture_output=True, check=False
-            )
-            return result.returncode == 0
-        except FileNotFoundError:
-            # Fallback if the command doesn't exist. Assume not a VM for safety.
-            return False
 
     def get_desktop_environment(self) -> str:
         """Detects the desktop environment by checking specific startup files."""

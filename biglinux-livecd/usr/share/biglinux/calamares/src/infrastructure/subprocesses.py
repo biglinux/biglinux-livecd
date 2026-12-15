@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import pwd
 import shutil
 import subprocess
+import threading
 from collections.abc import Sequence
 
 
@@ -55,3 +58,43 @@ def pacman_required_by(packages: Sequence[str]) -> dict[str, list[str]]:
             values = [item for item in value.split() if item != "None"]
             required_by.setdefault(name, []).extend(values)
     return required_by
+
+
+def start_as_live_user(command: Sequence[str]) -> bool:
+    """Start a program as the live user, in that user's home and runtime
+    directory, and report whether it started.
+
+    The installer runs as root with HOME=/root and no XDG_RUNTIME_DIR, which
+    `runuser` keeps: a browser or a window started that way cannot find the
+    user's profile or session bus. BIGLINUX_LIVE_USER is set by the launcher;
+    without a valid account, or for a program that is not there, nothing starts,
+    and never as root."""
+    try:
+        account = pwd.getpwnam(os.environ["BIGLINUX_LIVE_USER"])
+    except KeyError:
+        return False
+    if account.pw_uid == 0 or not os.access(command[0], os.X_OK):
+        return False
+    argv = [
+        "/usr/bin/runuser",
+        "-u",
+        account.pw_name,
+        "--",
+        "/usr/bin/env",
+        f"HOME={account.pw_dir}",
+        f"XDG_RUNTIME_DIR=/run/user/{account.pw_uid}",
+        *command,
+    ]
+    try:
+        process = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+    # Reap the program when it ends instead of leaving a zombie.
+    threading.Thread(target=process.wait, daemon=True).start()
+    return True

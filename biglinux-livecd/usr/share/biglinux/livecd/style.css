@@ -49,33 +49,6 @@ font-weight: 200;
 font-weight: 400;
 }
 
-/* New Style for Settings Cards */
-.settings-card {
-    background-color: @headerbar_bg_color;
-    margin-top: 15px;
-    margin-left: 20px;
-    margin-right: 20px;
-    padding-top: 30px;
-    padding-bottom: 30px;
-    padding-left: 20px;
-    padding-right: 20px;
-    border-radius: 14px;
-    outline: 2px solid transparent;
-    outline-offset: -2px;
-}
-
-.settings-card:hover {
-    outline-color: alpha(@theme_selected_bg_color, 0.5);
-    background-color:  alpha(@theme_selected_bg_color, 0.05);
-}
-
-.settings-card:focus-within,
-.settings-card:focus-visible {
-    outline-color: alpha(@theme_selected_bg_color, 0.7);
-    background-color:  alpha(@theme_selected_bg_color, 0.05);
-}
-
-
 flowbox flowboxchild {
     outline: 2px solid transparent;
     outline-offset: -2px;

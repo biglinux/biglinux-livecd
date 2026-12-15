@@ -15,7 +15,6 @@ live_state_path() {
 	gnome-layout) printf '%s\n' "$live_state_directory/big_gnome_layout" ;;
 	gnome-settings) printf '%s\n' "$live_state_directory/big_gnome_settings" ;;
 	desktop-theme) printf '%s\n' "$live_state_directory/big_desktop_theme" ;;
-	improve-display) printf '%s\n' "$live_state_directory/big_improve_display" ;;
 	*) return 1 ;;
 	esac
 }
@@ -30,7 +29,7 @@ require_live_state_directory() {
 write_live_state() {
 	local name=$1 content=$2 temporary_file target
 	case "$name" in
-	language | keyboard | desktop | gnome-layout | gnome-settings | desktop-theme | improve-display | wizard-offered) ;;
+	language | keyboard | desktop | gnome-layout | gnome-settings | desktop-theme | wizard-offered) ;;
 	*)
 		printf 'biglinux-livecd: unsupported live state name: %s\n' "$name" >&2
 		return 1
@@ -69,10 +68,7 @@ install_live_state_defaults() {
 	sudo -n install -m 0644 -- "$desktop_state" "$live_state_default_config_directory/desktop"
 	sudo -n install -m 0644 -- "$theme_state" "$live_state_legacy_theme_path"
 	sudo -n install -m 0644 -- "$desktop_state" "$live_state_legacy_desktop_path"
-
-	if [[ -f $(live_state_path improve-display) && ! -L $(live_state_path improve-display) ]]; then
-		sudo -n install -m 0644 -- "$(live_state_path improve-display)" "$live_state_default_config_directory/display-profile"
-	else
-		sudo -n rm -f -- "$live_state_default_config_directory/display-profile"
-	fi
+	# An earlier boot on persistent media may have left one, which the
+	# session would still apply.
+	sudo -n rm -f -- "$live_state_default_config_directory/display-profile"
 }

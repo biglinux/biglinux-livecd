@@ -1070,3 +1070,97 @@ def test_secureboot_refuses_what_would_not_start(tmp_path: Path, state, package)
 
     assert returncode != 0
     assert ran == []
+
+
+def test_live_user_launch_uses_the_users_home(monkeypatch) -> None:
+    started = []
+
+    class FakeProcess:
+        def __init__(self, argv, **_kwargs):
+            started.append(argv)
+
+        def wait(self):
+            return 0
+
+    account = SimpleNamespace(pw_name="live", pw_dir="/home/live", pw_uid=1000)
+    monkeypatch.setenv("BIGLINUX_LIVE_USER", "live")
+    monkeypatch.setattr(subprocesses.pwd, "getpwnam", lambda _name: account)
+    monkeypatch.setattr(subprocesses.subprocess, "Popen", FakeProcess)
+    monkeypatch.setattr(subprocesses.os, "access", lambda _path, _mode: True)
+
+    assert subprocesses.start_as_live_user(["/usr/bin/xdg-open", "--", "https://x"])
+    assert started == [
+        [
+            "/usr/bin/runuser",
+            "-u",
+            "live",
+            "--",
+            "/usr/bin/env",
+            "HOME=/home/live",
+            "XDG_RUNTIME_DIR=/run/user/1000",
+            "/usr/bin/xdg-open",
+            "--",
+            "https://x",
+        ]
+    ]
+
+
+@pytest.mark.parametrize("user", [None, "nobody-such-user"])
+def test_live_user_launch_refuses_without_account(monkeypatch, user) -> None:
+    """Guards: privilege: a missing or unknown live user never falls back to root."""
+    if user is None:
+        monkeypatch.delenv("BIGLINUX_LIVE_USER", raising=False)
+    else:
+        monkeypatch.setenv("BIGLINUX_LIVE_USER", user)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("nothing may start")
+
+    monkeypatch.setattr(subprocesses.subprocess, "Popen", refuse)
+
+    assert subprocesses.start_as_live_user(["/usr/bin/true"]) is False
+
+
+@pytest.mark.parametrize(
+    ("uid", "program"),
+    [(0, "/usr/bin/true"), (1000, "/usr/bin/no-such-program")],
+)
+def test_live_user_launch_refuses_root_and_missing_program(
+    monkeypatch, uid, program
+) -> None:
+    """Guards: privilege: root is never the live user, and a program that is
+    not there reports failure instead of a start that shows nothing."""
+    account = SimpleNamespace(pw_name="live", pw_dir="/home/live", pw_uid=uid)
+    monkeypatch.setenv("BIGLINUX_LIVE_USER", "live")
+    monkeypatch.setattr(subprocesses.pwd, "getpwnam", lambda _name: account)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("nothing may start")
+
+    monkeypatch.setattr(subprocesses.subprocess, "Popen", refuse)
+
+    assert subprocesses.start_as_live_user([program]) is False
+
+
+@pytest.mark.parametrize("profile", ["biglinux", "bigcommunity", "xivastudio"])
+def test_installation_log_reaches_target_before_unmount(profile: str) -> None:
+    """The finished page promises /var/log/installation.log in the new system."""
+    profile_directory = (
+        REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles" / profile
+    )
+    settings = yaml.safe_load((profile_directory / "settings.conf").read_text("utf-8"))
+    execution = next(
+        step["exec"]
+        for step in settings["sequence"]
+        if isinstance(step, dict) and "exec" in step
+    )
+    unmount = execution.index("umount")
+    assert execution.index("preservefiles") < unmount
+    assert execution.index("shellprocess@installlog") < unmount
+
+    preserved = yaml.safe_load(
+        (profile_directory / "modules/preservefiles.conf").read_text("utf-8")
+    )
+    assert {"from": "log", "dest": "/var/log/installation.log"}.items() <= next(
+        iter(preserved["files"])
+    ).items()

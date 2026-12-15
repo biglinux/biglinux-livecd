@@ -386,23 +386,14 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 		exit 1
 	fi
 
-	copy_installation_log() {
-		local destination_name=$1 destination log_size
-		log_size=$(stat -c '%s' -- "$session_log") || return 1
-		((log_size <= 32 * 1024 * 1024)) || return 1
-		destination=$user_home/$destination_name
-		# The inner shell expands $1 after runuser sets its argument vector.
-		# shellcheck disable=SC2016
-		/usr/bin/cat -- "$session_log" | /usr/bin/runuser -u "$user" -- \
-			/usr/bin/bash -c 'umask 077; cat >"$1"' _ "$destination"
-	}
+	copy_installation_log=/usr/lib/biglinux-livecd/copy-installation-log
 
-	copy_installation_log calamares_complete.log || true
+	"$copy_installation_log" calamares_complete.log || true
 	# Calamares writes this line only when the installation actually ran, with
 	# succeeded or failed. Closing the installer before starting leaves no line
 	# at all, and that is not a failure to report.
 	if grep -w completion "$session_log" | grep -v bash-completion | grep -qE ':[[:space:]]*failed[[:space:]]*$'; then
-		copy_installation_log calamares_error.log || true
+		"$copy_installation_log" calamares_error.log || true
 		"${gtk_dialog[@]}" info --title=$"Installation failed" \
 			--text=$"The installation failed. The local error log was saved in your home folder." --width=480
 	fi

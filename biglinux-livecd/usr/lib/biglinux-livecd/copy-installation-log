@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# copy-installation-log NAME: puts the installer's session log in the live
+# user's home as NAME. Runs as root while the installer works, so the log is
+# there when its last page shows, and again from calamares-biglinux once
+# Calamares exits, which adds the lines written in between.
+set -euo pipefail
+
+die() {
+	printf 'copy-installation-log: %s\n' "$*" >&2
+	exit 1
+}
+
+name=${1-}
+[[ $name == calamares_@(complete|error).log ]] || die 'unsupported log name'
+
+user=${BIGLINUX_LIVE_USER-}
+if [[ ! $user =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || ! user_id=$(id -u -- "$user") || ((user_id == 0)); then
+	die 'invalid live-session user'
+fi
+user_home=$(getent passwd "$user" | awk -F: 'NR == 1 { print $6 }')
+[[ $user_home == /home/* && -d $user_home && ! -L $user_home && $(stat -c '%u' -- "$user_home") == "$user_id" ]] ||
+	die 'unsafe live-session home directory'
+
+session_log=/root/.cache/calamares/session.log
+[[ -f $session_log && ! -L $session_log ]] || die 'no session log'
+log_size=$(stat -c '%s' -- "$session_log")
+((log_size <= 32 * 1024 * 1024)) || die 'session log too large'
+
+# The inner shell expands $1 after runuser sets its argument vector.
+# shellcheck disable=SC2016
+/usr/bin/cat -- "$session_log" | /usr/bin/runuser -u "$user" -- \
+	/usr/bin/bash -c 'umask 077; cat >"$1"' _ "$user_home/$name"

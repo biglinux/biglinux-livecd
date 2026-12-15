@@ -6,6 +6,7 @@ System maintenance and restore tools page
 """
 
 import logging
+import os
 
 import gi
 
@@ -149,15 +150,16 @@ class MaintenancePage(Gtk.Box):
         grid_box.set_margin_end(24)
         clamp.set_child(grid_box)
 
-        snapshot_card = self._create_option_card(
-            icon_name="document-save-as",
-            title=_("Snapshot and backups"),
-            description=_("Restore restore points of the installed system."),
-            button_text=_("Start"),
-            button_style="secondary",
-            callback=self.on_snapshot_clicked,
-        )
-        grid_box.append(snapshot_card)
+        if os.access("/usr/bin/big-btrfs-snapshot-gtk", os.X_OK):
+            snapshot_card = self._create_option_card(
+                icon_name="document-save-as",
+                title=_("Snapshot and backups"),
+                description=_("Restore restore points of the installed system."),
+                button_text=_("Start"),
+                button_style="secondary",
+                callback=self.on_snapshot_clicked,
+            )
+            grid_box.append(snapshot_card)
 
         restore_card = self._create_option_card(
             icon_name="document-revert",
@@ -190,7 +192,7 @@ class MaintenancePage(Gtk.Box):
 
     def on_snapshot_clicked(self, button):
         self.logger.info("Snapshot backup tool requested")
-        self.install_service.start_maintenance_tool("timeshift")
+        self.install_service.start_maintenance_tool("snapshots")
 
     def on_efi_manager_clicked(self, button):
         self.logger.info("EFI Entry Manager requested")

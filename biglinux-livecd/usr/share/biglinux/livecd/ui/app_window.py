@@ -5,7 +5,6 @@ gi.require_version("Adw", "1")
 gi.require_version("GdkPixbuf", "2.0")
 import importlib
 import os
-import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
@@ -86,8 +85,6 @@ class AppWindow(Adw.ApplicationWindow):
             "ui.desktop_view",
             "ui.theme_view",
         ]
-        self._theme_runtime_states: dict[bool, Any] = {}
-        self._pending_view_name: str | None = None
         self._preload_started = False
         self.has_desktop_step = system_service.has_desktop_layout_step()
         self.uses_simple_theme = system_service.uses_simple_theme_selector()
@@ -289,10 +286,6 @@ class AppWindow(Adw.ApplicationWindow):
         """Creates and adds a view to the stack if it doesn't exist."""
         if self.stack.get_child_by_name(view_name):
             return True
-        if view_name in {"theme", "simple_theme"}:
-            simplified_mode = view_name == "simple_theme"
-            if simplified_mode not in self._theme_runtime_states:
-                return False
         if not self.stack.get_child_by_name(view_name):
             if view_name == "keyboard":
                 self._add_keyboard_view(*args)
@@ -328,33 +321,7 @@ class AppWindow(Adw.ApplicationWindow):
         importlib.import_module(module_name)
         if module_name == "ui.keyboard_view":
             self._ensure_view("keyboard", "us")
-        elif module_name == "ui.theme_view":
-            self._start_theme_runtime_detection()
         return bool(self._preload_modules)
-
-    def _start_theme_runtime_detection(self) -> None:
-        from ui.theme_view import ThemeRuntimeState
-
-        modes = {self.uses_simple_theme, not self.uses_simple_theme}
-
-        def detect() -> None:
-            states = {
-                mode: ThemeRuntimeState.detect(self.system_service, mode)
-                for mode in modes
-            }
-            GLib.idle_add(self._store_theme_runtime_states, states)
-
-        threading.Thread(target=detect, daemon=True).start()
-
-    def _store_theme_runtime_states(self, states: dict[bool, Any]) -> bool:
-        self._theme_runtime_states.update(states)
-        if "language" in self.completed_steps:
-            self._preload_following_views()
-        if self._pending_view_name and self._ensure_view(self._pending_view_name):
-            view_name = self._pending_view_name
-            self._pending_view_name = None
-            self.stack.set_visible_child_name(view_name)
-        return GLib.SOURCE_REMOVE
 
     def _preload_following_views(self) -> bool:
         if self.has_desktop_step:
@@ -616,10 +583,8 @@ class AppWindow(Adw.ApplicationWindow):
 
         if not self.has_desktop_step:
             # Navigate to simple theme view for simplified environments (GNOME/XFCE/Cinnamon)
-            if self._ensure_view("simple_theme"):
-                self.stack.set_visible_child_name("simple_theme")
-            else:
-                self._pending_view_name = "simple_theme"
+            self._ensure_view("simple_theme")
+            self.stack.set_visible_child_name("simple_theme")
         else:
             # LAZY LOADING: Ensure desktop view exists before showing it
             self._ensure_view("desktop")
@@ -644,32 +609,23 @@ class AppWindow(Adw.ApplicationWindow):
 
         if self.uses_simple_theme:
             # GNOME has a layout step, but still uses the light/dark theme chooser.
-            if self._ensure_view("simple_theme"):
-                logger.debug("Navigating to simple theme view...")
-                self.stack.set_visible_child_name("simple_theme")
-            else:
-                self._pending_view_name = "simple_theme"
+            self._ensure_view("simple_theme")
+            logger.debug("Navigating to simple theme view...")
+            self.stack.set_visible_child_name("simple_theme")
         else:
             # LAZY LOADING: Ensure theme view exists before showing it
-            if self._ensure_view("theme"):
-                logger.debug("Navigating to theme view...")
-                self.stack.set_visible_child_name("theme")
-            else:
-                self._pending_view_name = "theme"
+            self._ensure_view("theme")
+            logger.debug("Navigating to theme view...")
+            self.stack.set_visible_child_name("theme")
 
     def _add_theme_view(self):
         from ui.theme_view import ThemeView
 
-        view = ThemeView(
-            system_service=self.system_service,
-            runtime_state=self._theme_runtime_states[False],
-        )
+        view = ThemeView(system_service=self.system_service)
         view.connect("theme-selected", self._on_theme_selected)
         self.stack.add_titled(view, "theme", _("Theme"))
 
     def _on_theme_selected(self, view, theme):
-        from ui.theme_view import ThemeView
-
         self._wait_for_system_updates()
         if theme != "default":
             self.config.theme = theme
@@ -678,12 +634,7 @@ class AppWindow(Adw.ApplicationWindow):
         # Mark theme step as completed
         self.completed_steps.add("theme")
 
-        # Update config with extra options from the theme view
-        theme_view = self.stack.get_child_by_name("theme")
-        if isinstance(theme_view, ThemeView):
-            self.config.enable_enhanced_contrast = theme_view.is_contrast_enabled()
-
-        self.system_service.finalize_setup(self.config)
+        self.system_service.finalize_setup()
         self._shutdown_background_services()
         self.close()
 
@@ -693,7 +644,6 @@ class AppWindow(Adw.ApplicationWindow):
 
         view = ThemeView(
             system_service=self.system_service,
-            runtime_state=self._theme_runtime_states[True],
             simplified_mode=True,
         )
         view.connect("theme-selected", self._on_simple_theme_selected)
@@ -701,8 +651,6 @@ class AppWindow(Adw.ApplicationWindow):
 
     def _on_simple_theme_selected(self, view, theme):
         """Handle theme selection from simplified theme view."""
-        from ui.theme_view import ThemeView
-
         logger.info(f"========== SIMPLE THEME SELECTED: {theme} ==========")
 
         try:
@@ -722,18 +670,9 @@ class AppWindow(Adw.ApplicationWindow):
             self.system_service.apply_simple_theme(theme)
             logger.info("Simple theme applied successfully")
 
-            # Get the contrast setting from the theme view
-            theme_view = self.stack.get_child_by_name("simple_theme")
-            if isinstance(theme_view, ThemeView):
-                contrast = theme_view.is_contrast_enabled()
-                self.config.enable_enhanced_contrast = contrast
-                logger.info(f"Enhanced Contrast: {contrast}")
-            else:
-                logger.warning("Could not get theme_view from stack")
-
             # Finalize and close
             logger.info("Finalizing setup...")
-            self.system_service.finalize_setup(self.config)
+            self.system_service.finalize_setup()
             logger.info("Setup finalized. Closing application...")
             self._shutdown_background_services()
             self.close()

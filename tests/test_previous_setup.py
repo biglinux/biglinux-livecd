@@ -11,14 +11,12 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 LIVECD_SRC = REPOSITORY / "biglinux-livecd/usr/share/biglinux/livecd"
 sys.path.insert(0, str(LIVECD_SRC))
 
-from config import SetupConfig  # noqa: E402
 from services import SystemService  # noqa: E402
 
 CHOICES = {
     "big_keyboard": "br",
     "big_desktop_changed": "startkde-biglinux classic",
     "big_desktop_theme": "breeze",
-    "big_improve_display": "enabled",
 }
 
 
@@ -59,7 +57,7 @@ def finish_wizard(service: SystemService, live: Path) -> None:
     service.apply_language_settings("pt_BR", "America/Sao_Paulo")
     for name, content in CHOICES.items():
         (live / name).write_text(content, encoding="utf-8")
-    service.finalize_setup(SetupConfig(enable_enhanced_contrast=True))
+    service.finalize_setup()
 
 
 def new_boot(live: Path) -> None:
@@ -85,6 +83,24 @@ def test_reuse_restores_live_state(monkeypatch, tmp_path: Path) -> None:
     assert ["localectl", "set-locale", "LANG=pt_BR.UTF-8"] in commands
     assert ["timedatectl", "set-timezone", "America/Sao_Paulo"] in commands
     assert ["setxkbmap", "br"] in commands
+
+
+def test_snapshot_with_the_retired_contrast_choice_is_reused(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Guards: persisted format: a snapshot saved with the contrast option still loads."""
+    service, live, _ = live_service(monkeypatch, tmp_path)
+    finish_wizard(service, live)
+    snapshot_file = Path(service.setup_snapshot_file)
+    snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+    snapshot["state"]["big_improve_display"] = "enabled"
+    snapshot_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    new_boot(live)
+
+    service, live, _ = live_service(monkeypatch, tmp_path)
+    previous = service.load_previous_setup()
+    assert previous is not None
+    assert "big_improve_display" not in previous.state
 
 
 def test_failed_reuse_puts_back_this_boot_state(monkeypatch, tmp_path: Path) -> None:

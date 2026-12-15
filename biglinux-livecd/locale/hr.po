@@ -150,26 +150,6 @@ msgstr "Zvuk JamesDSP"
 msgid "Enable audio improvements"
 msgstr "Omogući poboljšanja zvuka"
 
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:160
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:230
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:261
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:274
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:330
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:354
-msgid "Image quality"
-msgstr "Kvaliteta slike"
-
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:162
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:231
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:264
-msgid "Enable enhanced contrast"
-msgstr "Omogući poboljšani kontrast"
-
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:173
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:233
-msgid "press Enter or Space to toggle"
-msgstr "pritisnite Enter ili razmaknicu za prebacivanje"
-
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:291
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:301
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:347

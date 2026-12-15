@@ -150,26 +150,6 @@ msgstr "JamesDSP-audio"
 msgid "Enable audio improvements"
 msgstr "Audioverbeteringen inschakelen"
 
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:160
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:230
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:261
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:274
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:330
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:354
-msgid "Image quality"
-msgstr "Beeldkwaliteit"
-
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:162
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:231
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:264
-msgid "Enable enhanced contrast"
-msgstr "Verbeterd contrast inschakelen"
-
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:173
-#: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:233
-msgid "press Enter or Space to toggle"
-msgstr "druk op Enter of de spatiebalk om te schakelen"
-
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:291
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:301
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/theme_view.py:347
