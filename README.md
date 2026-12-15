@@ -117,7 +117,7 @@ Recognised on the live media's boot line:
 
 | Argument | Effect |
 |---|---|
-| `biglinux.bootcmd=<command>` | Skips the normal flow. Accepts `only-calamares`, `boot-in-plasma`, `only-konsole`, `calamares_polkit`, `konsole` and `urxvt` |
+| `biglinux.bootcmd=<command>` | Skips the normal flow. Accepts `only-calamares`, `boot-in-plasma`, `only-konsole`, `calamares_polkit` and `konsole` |
 | `driver=nonfree` | Installs the runtime mkinitcpio shim for proprietary drivers |
 | `driver=free` | Disables proprietary driver detection |
 | `wayland` | No effect; the boot entries still pass it |

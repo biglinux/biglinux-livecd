@@ -356,7 +356,6 @@ _start_kwin_wizard
         b"kwin_wayland",
         b"--drm",
         b"--no-lockscreen",
-        b"--xwayland",
         b"--exit-with-session",
         b"/usr/bin/python /usr/share/biglinux/livecd/main.py",
     ], arguments
