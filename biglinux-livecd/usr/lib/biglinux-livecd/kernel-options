@@ -56,7 +56,6 @@ live_boot_command_path() {
 	only-konsole) printf '%s\n' /usr/bin/only-konsole ;;
 	calamares_polkit) printf '%s\n' /usr/bin/calamares-biglinux_polkit ;;
 	konsole) printf '%s\n' /usr/bin/konsole ;;
-	urxvt) printf '%s\n' /usr/bin/urxvt ;;
 	*) return 1 ;;
 	esac
 }

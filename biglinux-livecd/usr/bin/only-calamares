@@ -12,8 +12,6 @@ install_live_state_defaults || true
 
 if [[ -x /usr/bin/konsole ]]; then
 	/usr/bin/konsole -e /usr/bin/nmtui-connect
-elif [[ -x /usr/bin/urxvt ]]; then
-	/usr/bin/urxvt -e /usr/bin/nmtui-connect
 fi
 
 exec /usr/bin/calamares-biglinux_polkit
