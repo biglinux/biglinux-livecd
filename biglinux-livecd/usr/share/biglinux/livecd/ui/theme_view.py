@@ -63,7 +63,7 @@ class ThemeView(BaseItemView):
             self.flow_box.set_column_spacing(0)
             self.flow_box.set_row_spacing(12)
             self.flow_box.set_vexpand(True)
-            self.flow_box.set_valign(Gtk.Align.END)
+            self.flow_box.set_valign(Gtk.Align.CENTER)
 
         return root_widget
 
