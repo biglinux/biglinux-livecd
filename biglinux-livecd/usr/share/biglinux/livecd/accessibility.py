@@ -32,6 +32,9 @@ _speak_gen = 0
 _speak_lock = threading.Lock()
 _play_process = None
 
+# Set when a signal kills koko, as on CPUs without AVX2: it cannot work later
+KOKORO_CRASHED = threading.Event()
+
 # Voice configuration set by the language screen selection
 _current_voice = "af_heart"
 _current_lang_code = "en-us"
@@ -69,7 +72,7 @@ def speak(text: str) -> None:
 
 def _synthesize_and_play(text: str, generation: int) -> None:
     temporary_wav = ""
-    if not os.path.isfile(_KOKO_BIN):
+    if KOKORO_CRASHED.is_set() or not os.path.isfile(_KOKO_BIN):
         GLib.idle_add(_say_without_kokoro, text, generation)
         return
     try:
@@ -98,6 +101,8 @@ def _synthesize_and_play(text: str, generation: int) -> None:
             result = subprocess.run(
                 command, capture_output=True, timeout=15, check=False
             )
+            if result.returncode < 0:
+                KOKORO_CRASHED.set()
             spoke = result.returncode == 0 and os.path.getsize(temporary_wav) > 0
         except subprocess.TimeoutExpired:
             spoke = False
@@ -124,7 +129,7 @@ def _say_without_kokoro(text: str, generation: int) -> None:
     with _speak_lock:
         if generation != _speak_gen:
             return
-    screen_reader.say(text, os.environ.get("LANG", "en_US"))
+    screen_reader.say(text, screen_reader.interface_language())
 
 
 def play_ready_sound() -> None:

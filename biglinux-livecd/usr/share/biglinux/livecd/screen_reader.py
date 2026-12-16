@@ -4,6 +4,8 @@ Orca picks its voice from the locale the application declares (GTK answers
 with LC_MESSAGES), so the wizard changes it to follow the focused language.
 """
 
+import functools
+import json
 import locale
 import os
 import shutil
@@ -16,11 +18,13 @@ logger = get_logger()
 
 # A screen reader that cannot run at all exits within this time
 _START_CHECK_SECONDS = 3
+_LANGUAGES = os.path.join(os.path.dirname(__file__), "assets", "localization.json")
 
 _process: subprocess.Popen | None = None
 _message: subprocess.Popen | None = None
 _base_locale: str | None = None
 _ui_locale: str | None = None
+_interface_code: str | None = None
 
 
 def active() -> bool:
@@ -132,7 +136,11 @@ def stop_saying() -> None:
     if _message is not None:
         if _message.poll() is None:
             _message.terminate()
-        _message.wait()
+        try:
+            _message.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            _message.kill()
+            _message.wait()
         _message = None
 
 
@@ -144,7 +152,13 @@ def _set_locale(name: str) -> bool:
     return True
 
 
-def follow_language(code: str, codes=()) -> str | None:
+@functools.cache
+def _language_codes() -> tuple[str, ...]:
+    with open(_LANGUAGES, encoding="utf-8") as languages:
+        return tuple(entry["code"] for entry in json.load(languages))
+
+
+def follow_language(code: str) -> str | None:
     """Declare ``code`` as the language being read.
 
     Without that locale, another country of the same language is used, or the
@@ -155,7 +169,7 @@ def follow_language(code: str, codes=()) -> str | None:
     if _base_locale is None:
         _base_locale = locale.setlocale(locale.LC_MESSAGES, None)
     language = code.split("_")[0]
-    others = [c for c in codes if c != code and c.split("_")[0] == language]
+    others = [c for c in _language_codes() if c != code and c.split("_")[0] == language]
     for candidate in [code, *others]:
         if _set_locale(f"{candidate}.UTF-8"):
             return candidate
@@ -164,12 +178,18 @@ def follow_language(code: str, codes=()) -> str | None:
     return None
 
 
-def keep_language(code: str, codes=()) -> str | None:
+def keep_language(code: str) -> str | None:
     """Declare the language of the interface itself, once it is chosen."""
-    global _ui_locale
-    resolved = follow_language(code, codes)
+    global _interface_code, _ui_locale
+    _interface_code = code
+    resolved = follow_language(code)
     _ui_locale = locale.setlocale(locale.LC_MESSAGES, None)
     return resolved
+
+
+def interface_language() -> str:
+    """The language chosen for the interface, or the session's before that."""
+    return _interface_code or os.environ.get("LANG", "en_US")
 
 
 def restore_language() -> None:

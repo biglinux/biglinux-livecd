@@ -8,9 +8,11 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import wave
 from array import array
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +23,12 @@ sys.path.insert(0, str(PACKAGE / "usr/share/biglinux/livecd"))
 import accessibility  # noqa: E402
 import screen_reader  # noqa: E402
 from services import SystemService  # noqa: E402
+from ui import language_view  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def working_kokoro(monkeypatch):
+    monkeypatch.setattr(accessibility, "KOKORO_CRASHED", threading.Event(), False)
 
 
 @pytest.fixture
@@ -39,6 +47,7 @@ def declared(monkeypatch):
     monkeypatch.setattr(screen_reader.locale, "setlocale", setlocale)
     monkeypatch.setattr(screen_reader, "_base_locale", None)
     monkeypatch.setattr(screen_reader, "_ui_locale", None)
+    monkeypatch.setattr(screen_reader, "_interface_code", None, False)
     return current
 
 
@@ -50,10 +59,10 @@ def test_the_focused_language_is_declared(declared) -> None:
 def test_missing_locale_resets_language(declared) -> None:
     screen_reader.follow_language("pt_BR")
     # Another country of the same language first
-    assert screen_reader.follow_language("en_PH", ["en_US", "en_PH"]) == "en_US"
+    assert screen_reader.follow_language("en_PH") == "en_US"
     screen_reader.follow_language("pt_BR")
     # Nothing for the language: back to the session's own
-    assert screen_reader.follow_language("ja_JP", ["ja_JP"]) is None
+    assert screen_reader.follow_language("ja_JP") is None
     assert declared == ["C"]
 
 
@@ -193,3 +202,84 @@ def test_broken_kokoro_still_speaks(monkeypatch, tmp_path: Path, failure) -> Non
     monkeypatch.setattr("gi.repository.GLib.idle_add", lambda call, *args: call(*args))
     accessibility._synthesize_and_play("Teclado", accessibility._speak_gen)
     assert said == ["Teclado"]
+
+
+def test_choice_falls_back_to_sibling(declared) -> None:
+    assert screen_reader.keep_language("en_PH") == "en_US"
+
+
+def test_hung_message_is_killed(monkeypatch) -> None:
+    class Hung:
+        killed = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout=None):
+            if not self.killed:
+                assert timeout is not None, "would block the interface"
+                raise subprocess.TimeoutExpired("espeak-ng", timeout)
+
+    message = Hung()
+    monkeypatch.setattr(screen_reader, "_message", message)
+    screen_reader.stop_saying()
+    assert message.killed
+
+
+def test_fallback_speaks_interface_language(declared, monkeypatch) -> None:
+    said = []
+    monkeypatch.setenv("LANG", "en_US.UTF-8")
+    monkeypatch.setattr(screen_reader, "say", lambda _text, code: said.append(code))
+    screen_reader.keep_language("pt_BR")
+    accessibility._say_without_kokoro("Teclado", accessibility._speak_gen)
+    assert said == ["pt_BR"]
+
+
+def test_crashed_kokoro_is_not_retried(monkeypatch, tmp_path: Path) -> None:
+    koko = tmp_path / "koko"
+    koko.touch()
+    runs = []
+
+    def run(command, **_options):
+        runs.append(command)
+        return subprocess.CompletedProcess(command, -4)
+
+    monkeypatch.setattr(accessibility, "_KOKO_BIN", str(koko))
+    monkeypatch.setattr(accessibility.subprocess, "run", run)
+    monkeypatch.setattr(screen_reader, "say", lambda *_args: None)
+    monkeypatch.setattr("gi.repository.GLib.idle_add", lambda call, *args: call(*args))
+    for _ in range(2):
+        accessibility._synthesize_and_play("Teclado", accessibility._speak_gen)
+    language_view.LanguageView._precache_worker(
+        SimpleNamespace(_kokoro_generate=lambda *args: runs.append(args)),
+        [(0, "pf_dora", "pt-br", "Teclado", "uncached")],
+    )
+    assert len(runs) == 1
+
+
+def test_preview_survives_kokoro_crash(monkeypatch) -> None:
+    spoken = []
+    monkeypatch.setattr(
+        language_view.subprocess,
+        "run",
+        lambda command, **_options: subprocess.CompletedProcess(command, -4),
+    )
+    monkeypatch.setattr(language_view.GLib, "idle_add", lambda call, *args: call(*args))
+    view = SimpleNamespace(
+        _tts_gen=1,
+        _do_espeak=lambda voice, text: spoken.append((voice, text)),
+    )
+    view._kokoro_generate = lambda *args: language_view.LanguageView._kokoro_generate(
+        view, *args
+    )
+    language_view.LanguageView._kokoro_generate_and_play(
+        view, "pf_dora", "pt-br", "Teclado", "crashing", 1
+    )
+    assert spoken == [("pt-br", "Teclado")]
+    assert accessibility.KOKORO_CRASHED.is_set()

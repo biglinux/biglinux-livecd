@@ -10,6 +10,7 @@ import threading
 import unicodedata
 from urllib.parse import parse_qs, urlparse
 
+import accessibility
 import screen_reader
 from accessibility import announce, set_speak_voice
 from config import LanguageSelection
@@ -250,7 +251,6 @@ class LanguageView(Adw.Bin):
         self.set_vexpand(True)
         self._children: list[LanguageChild] = []
         self._rank: dict[str, int] = {}
-        self._codes: list[str] = []
         self._init_speech_state()
         self.filter_timeout_id = 0
         self._suggestion_monitor: Gio.FileMonitor | None = None
@@ -343,8 +343,7 @@ class LanguageView(Adw.Bin):
                     item.code, item.name, suggested_locale
                 )
             )
-            self._codes = [item.code for item in language_data]
-            self._rank = {code: rank for rank, code in enumerate(self._codes)}
+            self._rank = {item.code: rank for rank, item in enumerate(language_data)}
             for item in language_data:
                 self._add_language(item)
             GLib.idle_add(self._post_load_setup)
@@ -381,7 +380,7 @@ class LanguageView(Adw.Bin):
 
     def _on_child_focused(self, child):
         # Before the screen reader asks for it, which happens later in the loop
-        screen_reader.follow_language(child.item.code, self._codes)
+        screen_reader.follow_language(child.item.code)
         # Tab moves the focus alone; Enter must choose what was just read
         self.flow_box.select_child(child)
 
@@ -481,7 +480,8 @@ class LanguageView(Adw.Bin):
         # Build text to speak
         text = item.heading
         # voice and lang_code already set above
-        if engine == "kokoro" and _HAS_KOKO:
+        kokoro = _HAS_KOKO and not accessibility.KOKORO_CRASHED.is_set()
+        if engine == "kokoro" and kokoro:
             cache_key = f"{voice}:{lang_code}:{text}"
             with _KOKORO_CACHE_LOCK:
                 cached_wav = _KOKORO_WAV_CACHE.get(cache_key)
@@ -554,6 +554,8 @@ class LanguageView(Adw.Bin):
                 stderr=subprocess.DEVNULL,
                 timeout=30,
             )
+            if proc.returncode < 0:
+                accessibility.KOKORO_CRASHED.set()
             if (
                 proc.returncode == 0
                 and os.path.isfile(tmpwav)
@@ -581,8 +583,12 @@ class LanguageView(Adw.Bin):
         self._kokoro_generate(voice, lang_code, text, cache_key)
         with _KOKORO_CACHE_LOCK:
             cached_wav = _KOKORO_WAV_CACHE.get(cache_key)
-        if cached_wav and self._tts_gen == gen:
+        if self._tts_gen != gen:
+            return
+        if cached_wav:
             GLib.idle_add(self._play_wav, cached_wav)
+        else:
+            GLib.idle_add(self._do_espeak, lang_code, text)
 
     def _start_kokoro_precache(self, language_data):
         """Launch background pre-generation of Kokoro WAVs for all supported locales."""
@@ -607,6 +613,8 @@ class LanguageView(Adw.Bin):
     def _precache_worker(self, tasks):
         """Background: sequentially generate Kokoro WAVs, favorites first."""
         for _priority, voice, lang_code, text, cache_key in tasks:
+            if accessibility.KOKORO_CRASHED.is_set():
+                return
             with _KOKORO_CACHE_LOCK:
                 if cache_key in _KOKORO_WAV_CACHE:
                     continue
@@ -657,8 +665,7 @@ class LanguageView(Adw.Bin):
             key=lambda item: language_sort_key(item.code, item.name, suggested_locale),
         )
         self._language_data = language_data
-        self._codes = [item.code for item in language_data]
-        self._rank = {code: rank for rank, code in enumerate(self._codes)}
+        self._rank = {item.code: rank for rank, item in enumerate(language_data)}
         self.flow_box.invalidate_sort()
         had_focus = self.flow_box.get_focus_child() is not None
         self._select_first_item_after_filter(focus=had_focus)
