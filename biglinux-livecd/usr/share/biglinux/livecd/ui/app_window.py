@@ -9,13 +9,15 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
+import screen_reader
 from accessibility import (
     announce,
-    ensure_orca_disabled,
     is_accessibility_enabled,
+    play_ready_sound,
     set_accessibility_enabled,
     set_speak_voice,
     speak,
+    stop_speaking,
 )
 from config import SetupConfig
 from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk
@@ -92,8 +94,14 @@ class AppWindow(Adw.ApplicationWindow):
         if self.previous_setup:
             # Ask in the language the person chose last time.
             set_language(self.previous_setup.state["big_language"])
-        # Ensure ORCA is not running — user activates it manually via Super+Alt+S
-        GLib.timeout_add(500, ensure_orca_disabled)
+        # Language of the interface, for what is said before one is chosen
+        self._spoken_language = (
+            self.previous_setup.state["big_language"]
+            if self.previous_setup
+            else os.environ.get("LANG", "en_US").split(".")[0]
+        )
+        if self.previous_setup:
+            screen_reader.keep_language(self._spoken_language)
         self.set_title(_("BigLinux Setup"))
         self.update_property(
             [Gtk.AccessibleProperty.DESCRIPTION],
@@ -142,6 +150,37 @@ class AppWindow(Adw.ApplicationWindow):
         key_controller.connect("key-pressed", self._on_key_press_event)
         self.add_controller(key_controller)
         self.connect("map", self._schedule_initial_preload)
+
+    def _enable_screen_reader(self) -> None:
+        set_accessibility_enabled(True)
+        stop_speaking()
+        screen_reader.stop_saying()
+        if not screen_reader.start(self._use_own_voice, self._reading_language()):
+            self._use_own_voice()
+            return
+        # Orca takes a few seconds on slow machines
+        screen_reader.say(
+            _("Accessibility enabled. Use arrow keys to navigate."),
+            self._spoken_language,
+        )
+        self.system_service.set_screen_reader(True)
+
+    def _reading_language(self) -> str | None:
+        """Locale for Orca's own words, once a language was chosen."""
+        if self.config.language is None and not self.previous_setup:
+            return None
+        return screen_reader.follow_language(self._spoken_language)
+
+    def _use_own_voice(self) -> None:
+        """Without Orca, the wizard speaks by itself."""
+        self.system_service.set_screen_reader(False)
+        lang_view = self.stack.get_child_by_name("language")
+        if isinstance(lang_view, LanguageView):
+            lang_view.enable_voice_preview()
+        if self.stack.get_visible_child_name() == "previous_setup":
+            self.stack.get_visible_child().speak_page()
+        else:
+            speak(_("Accessibility enabled. Use arrow keys to navigate."))
 
     def _build_ui(self):
         root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -301,6 +340,8 @@ class AppWindow(Adw.ApplicationWindow):
         if self._preload_started:
             return
         self._preload_started = True
+        # First time on screen: the wizard now takes keys
+        play_ready_sound()
         GLib.idle_add(self._preload_next_module)
 
     def _on_language_view_map(self, view: LanguageView) -> None:
@@ -361,6 +402,9 @@ class AppWindow(Adw.ApplicationWindow):
             logger.warning("A system settings update did not finish: %s", error)
 
     def _shutdown_background_services(self) -> None:
+        # The desktop starts its own Orca: this one belongs to the wizard's display
+        screen_reader.stop()
+        screen_reader.stop_saying()
         if self._speechd_client is not None:
             try:
                 self._speechd_client.close()
@@ -466,7 +510,7 @@ class AppWindow(Adw.ApplicationWindow):
 
                 step_name = step["name"]
 
-                if step_name in self.completed_steps:
+                if step_name in self.completed_steps and i != current_index:
                     # Completed step - clickable and visually active
                     button.add_css_class("step-completed")
                     button.set_sensitive(True)
@@ -505,6 +549,10 @@ class AppWindow(Adw.ApplicationWindow):
         # --- END DYNAMIC TRANSLATION ---
 
         os.environ["LANG"] = f"{locale_code}.UTF-8"
+        self._spoken_language = locale_code
+        resolved = screen_reader.keep_language(locale_code)
+        if resolved:
+            screen_reader.restart(self._use_own_voice, resolved)
 
         # Mark language step as completed
         self.completed_steps.add("language")
@@ -559,7 +607,7 @@ class AppWindow(Adw.ApplicationWindow):
             else os.path.join(ASSETS_DIR, "headerbar-locale.svg")
         )
         image.set_from_paintable(load_svg_texture(path, 48))
-        image.set_pixel_size(48)
+        image.set_pixel_size(64)
         return GLib.SOURCE_REMOVE
 
     def _apply_language_settings(
@@ -681,13 +729,15 @@ class AppWindow(Adw.ApplicationWindow):
             logger.error(f"ERROR in _on_simple_theme_selected: {e}", exc_info=True)
 
     def _on_key_press_event(self, controller, keyval, keycode, state):
-        # Super+Alt+S: enable accessibility (speech via speech-dispatcher + Kokoro)
+        # Super+Alt+S: start Orca, or the wizard's own voice without it
         # Use keycode 39 (physical 'S' key) so it works on any keyboard layout
         if (
             keycode == 39
             and state & Gdk.ModifierType.SUPER_MASK
             and state & Gdk.ModifierType.ALT_MASK
         ):
+            if screen_reader.active():
+                return True
             set_accessibility_enabled(True)
             if self.config.language is not None:
                 lang_code = self.config.language.url_params.get("lang")
@@ -702,13 +752,7 @@ class AppWindow(Adw.ApplicationWindow):
                 engine, voice, lang_code = voice_config_for_locale(saved)
                 if engine == "kokoro":
                     set_speak_voice(voice, lang_code)
-            lang_view = self.stack.get_child_by_name("language")
-            if isinstance(lang_view, LanguageView):
-                lang_view.enable_voice_preview()
-            if self.stack.get_visible_child_name() == "previous_setup":
-                self.stack.get_visible_child().speak_page()
-            else:
-                speak(_("Accessibility enabled. Use arrow keys to navigate."))
+            self._enable_screen_reader()
             return True
         current_view = self.stack.get_visible_child()
         if isinstance(current_view, LanguageView):

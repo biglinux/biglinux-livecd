@@ -18,22 +18,26 @@ depends=(
     'curl'
     'dbus'
     'e2fsprogs'
+    # Screen reader of the setup wizard and of the live desktop
+    'espeak-ng'
     'gettext'
     'gtk4'
     'libadwaita'
     'mtools'
+    'orca'
+    'pipewire-audio'
     'python'
     'python-babel'
     'python-cairo'
     'python-gobject'
     'qefientrymanager'
+    'speech-dispatcher'
     'sudo'
     'util-linux'
     'xdg-user-dirs'
     'xorg-xrandr'
 )
 optdepends=(
-    'speech-dispatcher: spoken feedback in the live-session wizard'
     'openssh: remote access to the live session with the sshenable boot argument'
     'shadow: set the temporary password the sshenable boot argument uses'
 )

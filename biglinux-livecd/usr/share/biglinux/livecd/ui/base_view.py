@@ -67,9 +67,9 @@ class BaseItemView(Adw.Bin):
         )
         self.main_box.append(centering_box)
 
-        clamp = Adw.Clamp(maximum_size=self.get_clamp_width())
-        clamp.set_halign(Gtk.Align.CENTER)
-        centering_box.append(clamp)
+        self.clamp = Adw.Clamp(maximum_size=self.get_clamp_width())
+        self.clamp.set_halign(Gtk.Align.CENTER)
+        centering_box.append(self.clamp)
 
         self.flow_box = Gtk.FlowBox(
             selection_mode=Gtk.SelectionMode.SINGLE,
@@ -101,7 +101,7 @@ class BaseItemView(Adw.Bin):
         flow_motion_controller.connect("leave", self._on_flow_leave)
         self.flow_box.add_controller(flow_motion_controller)
 
-        clamp.set_child(self.flow_box)
+        self.clamp.set_child(self.flow_box)
 
         return scrolled_window
 
@@ -150,9 +150,7 @@ class BaseItemView(Adw.Bin):
             flow_child.item_data = item_obj
 
             # Accessible label for screen readers
-            item_label = getattr(item_obj, "display_name", None)
-            if item_label is None:
-                item_label = getattr(item_obj, "name", "")
+            item_label = self.spoken_name(item_obj)
             flow_child.update_property([Gtk.AccessibleProperty.LABEL], [item_label])
 
             # Hover-to-select functionality
@@ -201,19 +199,14 @@ class BaseItemView(Adw.Bin):
 
     def _on_selection_changed(self, flow_box):
         """Speak the selected item name when selection changes (mouse or keyboard)."""
-        if getattr(self, "_suppress_speak", False):
+        # Preloaded pages select their first item while hidden
+        if getattr(self, "_suppress_speak", False) or not self.get_mapped():
             return
         selected = flow_box.get_selected_children()
         if selected and is_accessibility_enabled():
             child = selected[0]
             if isinstance(child, ItemFlowBoxChild):
-                speak(
-                    getattr(
-                        child.item_data,
-                        "display_name",
-                        getattr(child.item_data, "name", ""),
-                    )
-                )
+                speak(self.spoken_name(child.item_data))
 
     def _select_first_and_announce(self):
         """Select first item and announce page title (without race condition)."""
@@ -232,6 +225,10 @@ class BaseItemView(Adw.Bin):
         selected = flow_box.get_selected_children()
         if selected:
             self._on_child_activated(flow_box, selected[0])
+
+    def spoken_name(self, item: GObject.Object) -> str:
+        """The name a screen reader says for an item."""
+        return str(getattr(item, "display_name", None) or getattr(item, "name", ""))
 
     def get_title(self) -> str:
         raise NotImplementedError

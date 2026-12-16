@@ -478,7 +478,8 @@ def test_wizard_defers_noninitial_pages_and_accessibility_backends() -> None:
     assert "from ui.keyboard_view import KeyboardView" not in imports
     assert "from ui.desktop_view import DesktopView" not in imports
     assert "from ui.theme_view import ThemeView" not in imports
-    assert "GLib.timeout_add(500, ensure_orca_disabled)" in app_window
+    # The screen reader is never stopped behind its user's back
+    assert "ensure_orca_disabled" not in app_window
     assert '"ui.keyboard_view"' in app_window
     assert "GLib.idle_add(self._preload_next_module)" in app_window
     assert "if not lang_code or not is_accessibility_enabled():" in app_window

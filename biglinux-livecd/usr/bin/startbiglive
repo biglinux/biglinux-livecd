@@ -335,6 +335,19 @@ _restore_accessibility_bus() {
 		_log "WARNING - Could not restart the accessibility bus"
 }
 
+# Keeps Orca on in the desktop for someone who turned it on in the wizard. The
+# system's autostart entry only applies to GNOME, and the home may hold a hidden one.
+_keep_screen_reader_on() {
+	local state autostart
+	state=$runtime_dir/big_screen_reader
+	[[ -f $state && ! -L $state ]] || return 0
+	autostart=$HOME/.config/autostart/orca-autostart.desktop
+	{ mkdir -p -- "${autostart%/*}" &&
+		printf '[Desktop Entry]\nType=Application\nName=Orca Screen Reader\nExec=orca --replace\n' >"$autostart"; } ||
+		_log "WARNING - Could not set the screen reader to start with the desktop"
+	gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled true 2>/dev/null || true
+}
+
 # Runs a command on a private session bus, carrying any leading VAR=value
 # arguments. This cannot be called through a plain `env` prefix: `env` execs a
 # binary and this is a shell function.
@@ -354,7 +367,8 @@ _run_on_wizard_bus() {
 		assignments+=("$1")
 		shift
 	done
-	env "${assignments[@]}" dbus-run-session \
+	# Orca, started by the wizard, needs the session's real bus
+	env "${assignments[@]}" "WIZARD_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" dbus-run-session \
 		--config-file=/usr/share/biglinux/livecd/wizard-bus.conf -- "$@"
 }
 
@@ -928,6 +942,8 @@ if [[ $display_manager != gdm && -f $live_theme_file && ! -L $live_theme_file ]]
 	dbus-update-activation-environment --systemd ADW_DEBUG_COLOR_SCHEME 2>/dev/null || true
 	systemctl --user import-environment ADW_DEBUG_COLOR_SCHEME 2>/dev/null || true
 fi
+
+_keep_screen_reader_on
 
 # Fix to KDE Plasma using en_US
 rm -f -- "$HOME"/.cache/ksycoca*

@@ -8,7 +8,8 @@ import os
 
 from accessibility import is_accessibility_enabled, speak
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk
-from translations import _
+from translations import _, xkb_gettext
+from xkb_names import layout_description
 
 ASSETS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "assets"))
 
@@ -67,6 +68,7 @@ class KeyboardView(Adw.Bin):
             image.update_property(
                 [Gtk.AccessibleProperty.LABEL], [_("Keyboard layout preview")]
             )
+            self.preview_image = image
             center_box.append(image)
         return root_box
 
@@ -110,6 +112,13 @@ class KeyboardView(Adw.Bin):
         """Updates the view's title to the current language."""
         if hasattr(self, "title_label"):
             self.title_label.set_label(_("Choose Your Keyboard Layout"))
+            self.flow_box.update_property(
+                [Gtk.AccessibleProperty.LABEL], [_("Choose Your Keyboard Layout")]
+            )
+        if hasattr(self, "preview_image"):
+            self.preview_image.update_property(
+                [Gtk.AccessibleProperty.LABEL], [_("Keyboard layout preview")]
+            )
 
     def load_layouts(self):
         # Clear existing children
@@ -122,10 +131,11 @@ class KeyboardView(Adw.Bin):
         # The primary layout (e.g., 'br') comes first, followed by 'us' as an alternative.
         layouts = []
         if self.primary_layout:
-            layouts.append((self.primary_layout.upper(), self.primary_layout))
+            name = self._layout_name(self.primary_layout)
+            layouts.append((name, self.primary_layout))
 
         if self.primary_layout != "us":
-            layouts.append(("US", "us"))
+            layouts.append((self._layout_name("us"), "us"))
 
         # Create FlowBoxChild widgets for each layout
         for name, layout_id in layouts:
@@ -134,15 +144,27 @@ class KeyboardView(Adw.Bin):
 
         # Selection and announce are handled by _select_first_and_announce via _on_map
 
+    @staticmethod
+    def _layout_name(layout_id):
+        """Readable, translated name of a layout; its code if unknown."""
+        description = layout_description(layout_id)
+        if not description:
+            return layout_id.upper()
+        name = xkb_gettext(description)
+        # The default Brazilian layout is the one printed on ABNT2 keyboards
+        return f"{name} \u00b7 ABNT2" if layout_id == "br" else name
+
     def _create_layout_child(self, name, layout_id):
         """Create a FlowBoxChild with a keyboard layout card."""
         flow_child = LayoutFlowBoxChild()
-        flow_child.layout_data = {"name": name, "layout_id": layout_id}
+        # Speech reads the middle dot aloud, so it gets a comma instead
+        spoken = name.replace(" \u00b7", ",")
+        flow_child.layout_data = {"name": spoken, "layout_id": layout_id}
 
         # Accessible label for screen readers
         flow_child.update_property(
             [Gtk.AccessibleProperty.LABEL],
-            [_("Keyboard layout: %s") % name],
+            [_("Keyboard layout: %s") % spoken],
         )
 
         box = Gtk.Box(
@@ -158,8 +180,13 @@ class KeyboardView(Adw.Bin):
         except Exception:
             pass
 
-        label = Gtk.Label(label=name)
-        label.add_css_class("title-2")
+        label = Gtk.Label(
+            label=name,
+            wrap=True,
+            justify=Gtk.Justification.CENTER,
+            max_width_chars=26,
+        )
+        label.add_css_class("layout-name")
         box.append(label)
 
         flow_child.set_child(box)
@@ -212,7 +239,7 @@ class KeyboardView(Adw.Bin):
 
     def _on_selection_changed(self, flow_box):
         """Speak the selected layout name when selection changes (mouse or keyboard)."""
-        if getattr(self, "_suppress_speak", False):
+        if getattr(self, "_suppress_speak", False) or not self.get_mapped():
             return
         selected = flow_box.get_selected_children()
         if selected and is_accessibility_enabled():
