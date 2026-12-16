@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import locale
 import os
+import shutil
 import subprocess
 import sys
 import wave
@@ -76,6 +78,28 @@ def test_a_system_without_orca_is_reported(monkeypatch) -> None:
     monkeypatch.setattr(screen_reader.shutil, "which", lambda _name: None)
     assert screen_reader.start(lambda: None) is False
     assert screen_reader.active() is False
+
+
+@pytest.mark.skipif(shutil.which("espeak-ng") is None, reason="needs espeak-ng")
+def test_each_language_has_a_voice() -> None:
+    entries = json.loads(
+        (PACKAGE / "usr/share/biglinux/livecd/assets/localization.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    voices = {
+        entry["code"]: screen_reader.espeak_voice(entry["code"]) for entry in entries
+    }
+    silent = [
+        code
+        for code, voice in voices.items()
+        if subprocess.run(
+            ["espeak-ng", "-q", "-v", voice, "--", "a"],
+            check=False,
+            capture_output=True,
+        ).returncode
+    ]
+    assert silent == []
 
 
 def test_wizard_records_screen_reader(monkeypatch, tmp_path: Path) -> None:

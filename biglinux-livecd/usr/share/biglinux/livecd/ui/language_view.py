@@ -134,7 +134,7 @@ def voice_config_for_locale(locale_code):
     if "*" in _VOICE_MAP:
         return _VOICE_MAP["*"]
     # Without the map, espeak-ng still has a voice for each language
-    voice = "pt-br" if locale_code == "pt_BR" else lang
+    voice = screen_reader.espeak_voice(locale_code)
     return ("espeak", voice, voice)
 
 

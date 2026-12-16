@@ -97,15 +97,22 @@ def restart(on_failure, code: str) -> None:
         start(on_failure, code)
 
 
-def say(text: str, code: str) -> None:
-    """Speak a short message before a screen reader can."""
-    global _message
-    stop_saying()
+def espeak_voice(code: str) -> str:
+    """The espeak-ng voice for a locale such as pt_BR or ja_JP.UTF-8."""
     language = code.split(".")[0].lower().replace("_", "-") or "en"
     if language not in ("en-us", "en-gb", "pt-br"):
         language = language.split("-")[0]
     if language in ("c", "posix"):
         language = "en"
+    # espeak-ng has no Nynorsk voice and stays silent when asked for one
+    return "nb" if language == "nn" else language
+
+
+def say(text: str, code: str) -> None:
+    """Speak a short message before a screen reader can."""
+    global _message
+    stop_saying()
+    language = espeak_voice(code)
     for command in (
         ["espeak-ng", "-v", language, "--", text],
         ["spd-say", "-l", language, "--", text],
