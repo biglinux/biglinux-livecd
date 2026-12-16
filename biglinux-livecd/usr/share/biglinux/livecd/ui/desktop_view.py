@@ -37,6 +37,11 @@ class DesktopView(BaseItemView):
     def get_items(self) -> list:
         return self.system_service.get_available_desktops()
 
+    def spoken_name(self, item: GObject.Object) -> str:
+        # Without a catalog the display name is the script's lowercase id
+        name = super().spoken_name(item)
+        return name.title() if name == getattr(item, "name", None) else name
+
     def create_item_gobject(self, name: str) -> GObject.Object:
         return DesktopListItem(name, self.system_service)
 

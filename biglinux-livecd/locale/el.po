@@ -181,6 +181,10 @@ msgstr "Σκούρο θέμα"
 msgid "Light Theme"
 msgstr "Ανοιχτόχρωμο θέμα"
 
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py
+msgid "Choose your language"
+msgstr "Επιλέξτε τη γλώσσα σας"
+
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:206
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:210
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:238

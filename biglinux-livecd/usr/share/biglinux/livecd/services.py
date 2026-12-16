@@ -71,6 +71,11 @@ class SystemService:
         self.gnome_settings_state_file = "/tmp/big_gnome_settings"
         self.gnome_app_settings_state_file = "/tmp/big_gnome_app_settings"
         self.theme_state_file = "/tmp/big_desktop_theme"
+        # Read only by startbiglive, as the same user: kept out of the shared /tmp
+        self.screen_reader_state_file = os.path.join(
+            os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
+            "big_screen_reader",
+        )
         self._gnome_input_sources: str | None = None
 
         # The home outlives the boot on persistent media and /tmp does not, so
@@ -269,6 +274,19 @@ class SystemService:
         self._run_command(
             ["localectl", "set-locale", f"LANG={lang_code}.UTF-8"], as_root=True
         )
+
+    def set_screen_reader(self, enabled: bool) -> None:
+        """Tell startbiglive whether the desktop should start Orca too."""
+        if self.test_mode:
+            return
+        try:
+            if enabled:
+                with open(self.screen_reader_state_file, "w", encoding="utf-8"):
+                    pass
+            elif os.path.lexists(self.screen_reader_state_file):
+                os.unlink(self.screen_reader_state_file)
+        except OSError as error:
+            logger.error("Could not record the screen reader choice: %s", error)
 
     def apply_keyboard_layout(self, layout: str):
         """Applies the selected keyboard layout."""

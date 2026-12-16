@@ -64,6 +64,9 @@ class ThemeView(BaseItemView):
             self.flow_box.set_row_spacing(12)
             self.flow_box.set_vexpand(True)
             self.flow_box.set_valign(Gtk.Align.CENTER)
+            # By default the clamp starts narrowing its child far below the
+            # maximum, which kept the previews small on common screens.
+            self.clamp.set_tightening_threshold(self.get_clamp_width())
 
         return root_widget
 
@@ -78,6 +81,16 @@ class ThemeView(BaseItemView):
         if self.simplified_mode:
             return ["light", "dark"]
         return self.system_service.get_available_themes()
+
+    def spoken_name(self, item: GObject.Object) -> str:
+        name = getattr(item, "name", "")
+        if self.simplified_mode:
+            return _("Dark Theme") if name == "dark" else _("Light Theme")
+        return self._theme_title(name)
+
+    @staticmethod
+    def _theme_title(name: str) -> str:
+        return name.replace("-", " ").title().replace("Biglinux", "BigLinux")
 
     def create_item_gobject(self, name: str) -> GObject.Object:
         return ThemeListItem(name, self.system_service)
@@ -158,7 +171,7 @@ class ThemeView(BaseItemView):
         box.append(outer_box)
 
         label = Gtk.Label()
-        label.set_label(item.name.replace("-", " ").title())
+        label.set_label(ThemeView._theme_title(item.name))
         label.set_halign(Gtk.Align.CENTER)
         label.set_margin_top(6)
         label.set_ellipsize(Pango.EllipsizeMode.END)

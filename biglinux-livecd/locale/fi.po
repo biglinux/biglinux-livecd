@@ -179,6 +179,10 @@ msgstr "Tumma teema"
 msgid "Light Theme"
 msgstr "Vaalea teema"
 
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py
+msgid "Choose your language"
+msgstr "Valitse kieli"
+
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:206
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:210
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:238

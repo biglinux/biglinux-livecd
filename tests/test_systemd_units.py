@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,12 +25,12 @@ def verify_staged_unit(
 
     source = PACKAGE / f"usr/lib/systemd/system/{unit_name}"
     staged = tmp_path / unit_name
-    staged.write_text(
-        source.read_text(encoding="utf-8").replace(
-            installed_executable, str(executable)
-        ),
-        encoding="utf-8",
+    content = source.read_text(encoding="utf-8").replace(
+        installed_executable, str(executable)
     )
+    # The package's interpreter path, which other distributions do not have
+    content = content.replace("=/usr/bin/python ", f"={sys.executable} ")
+    staged.write_text(content, encoding="utf-8")
 
     subprocess.run(
         [systemd_analyze, "verify", staged],

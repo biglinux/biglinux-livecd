@@ -16,12 +16,14 @@ known_first_party = [
     "gnome_layout",
     "integrity",
     "logging_config",
+    "screen_reader",
     "services",
-    "suggested_locale",
     "src",
+    "suggested_locale",
     "translations",
     "ui",
     "user_config",
+    "xkb_names",
 ]
 package_module_name_map = { PyGObject = ["gi"] }
 per_rule_ignores = { DEP001 = ["libcalamares"] }

@@ -1,14 +1,16 @@
-"""Accessibility utilities — speech via Kokoro TTS (koko CLI)."""
+"""Speech of the wizard's own voice (Kokoro), used only without Orca."""
 
 import os
 import subprocess
 import tempfile
 import threading
+import time
 
 import gi
+import screen_reader
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 from logging_config import get_logger
 
 logger = get_logger()
@@ -20,11 +22,18 @@ _KOKO_BIN = "/usr/bin/koko"
 _KOKO_MODEL = "/usr/share/biglinux-kokoro-tts/model/model.onnx"
 _KOKO_VOICES = "/usr/share/biglinux-kokoro-tts/voices/voices.bin"
 
+_READY_SOUND = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "assets", "ready.wav"
+)
+
 # ── Global accessibility state ──────────────────────────────
 _accessibility_enabled = False
 _speak_gen = 0
 _speak_lock = threading.Lock()
 _play_process = None
+
+# Set when a signal kills koko, as on CPUs without AVX2: it cannot work later
+KOKORO_CRASHED = threading.Event()
 
 # Voice configuration set by the language screen selection
 _current_voice = "af_heart"
@@ -50,7 +59,7 @@ def set_speak_voice(voice: str, lang_code: str) -> None:
 
 def speak(text: str) -> None:
     """Speak text using koko directly. Non-blocking, cancels previous speech."""
-    if not _accessibility_enabled or not text:
+    if not _accessibility_enabled or not text or screen_reader.active():
         return
     stop_speaking()
     global _speak_gen
@@ -63,6 +72,9 @@ def speak(text: str) -> None:
 
 def _synthesize_and_play(text: str, generation: int) -> None:
     temporary_wav = ""
+    if KOKORO_CRASHED.is_set() or not os.path.isfile(_KOKO_BIN):
+        GLib.idle_add(_say_without_kokoro, text, generation)
+        return
     try:
         descriptor, temporary_wav = tempfile.mkstemp(prefix="a11y-", suffix=".wav")
         os.close(descriptor)
@@ -85,10 +97,23 @@ def _synthesize_and_play(text: str, generation: int) -> None:
             "-o",
             temporary_wav,
         ]
-        result = subprocess.run(command, capture_output=True, timeout=15)
+        try:
+            result = subprocess.run(
+                command, capture_output=True, timeout=15, check=False
+            )
+            if result.returncode < 0:
+                KOKORO_CRASHED.set()
+            spoke = result.returncode == 0 and os.path.getsize(temporary_wav) > 0
+        except subprocess.TimeoutExpired:
+            spoke = False
+        if not spoke:
+            # Kokoro crashes on CPUs without AVX2 and is too slow on some others
+            logger.warning("Kokoro gave no speech")
+            GLib.idle_add(_say_without_kokoro, text, generation)
+            return
         with _speak_lock:
             is_current = generation == _speak_gen
-        if result.returncode == 0 and is_current and os.path.getsize(temporary_wav) > 0:
+        if is_current:
             _play_wav(temporary_wav)
     except (OSError, subprocess.SubprocessError) as error:
         logger.warning("Speech output failed: %s", error)
@@ -100,10 +125,44 @@ def _synthesize_and_play(text: str, generation: int) -> None:
                 pass
 
 
+def _say_without_kokoro(text: str, generation: int) -> None:
+    with _speak_lock:
+        if generation != _speak_gen:
+            return
+    screen_reader.say(text, screen_reader.interface_language())
+
+
+def play_ready_sound() -> None:
+    """A quiet cue that the wizard is ready for keys such as Super+Alt+S."""
+    threading.Thread(target=_play_ready_sound, daemon=True).start()
+
+
+def _play_ready_sound() -> None:
+    # At boot the sound server may still be starting
+    for _attempt in range(5):
+        try:
+            result = subprocess.run(
+                ["pw-play", _READY_SOUND],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            if result.returncode == 0:
+                return
+        except subprocess.TimeoutExpired:
+            # Without an output device yet, pw-play waits instead of failing
+            pass
+        except OSError as error:
+            logger.warning("Could not play the ready sound: %s", error)
+            return
+        time.sleep(1)
+    logger.warning("No sound server to play the ready sound")
+
+
 def _play_wav(path: str) -> None:
     global _play_process
     play = subprocess.Popen(
-        ["paplay", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        ["pw-play", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     with _speak_lock:
         _play_process = play
@@ -118,6 +177,7 @@ def stop_speaking() -> None:
         if _play_process and _play_process.poll() is None:
             _play_process.terminate()
         _play_process = None
+    screen_reader.stop_saying()
 
 
 def announce(widget: Gtk.Accessible, message: str, assertive: bool = False) -> None:
@@ -134,35 +194,3 @@ def announce(widget: Gtk.Accessible, message: str, assertive: bool = False) -> N
             widget.announce(message, priority)
         except Exception as e:
             logger.debug(f"announce() failed: {e}")
-
-
-def ensure_orca_disabled() -> None:
-    """Kill any running ORCA and disable GNOME auto-start of screen reader."""
-    subprocess.Popen(
-        ["pkill", "-x", "orca"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    subprocess.Popen(
-        [
-            "gsettings",
-            "set",
-            "org.gnome.desktop.a11y.applications",
-            "screen-reader-enabled",
-            "false",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    autostart_dir = os.path.expanduser("~/.config/autostart")
-    override_file = os.path.join(autostart_dir, "orca-autostart.desktop")
-    if not os.path.isfile(override_file):
-        try:
-            os.makedirs(autostart_dir, exist_ok=True)
-            with open(override_file, "w") as f:
-                f.write(
-                    "[Desktop Entry]\nType=Application\nName=Orca Screen Reader\nHidden=true\n"
-                )
-        except OSError:
-            pass
-    logger.info("Ensured ORCA is disabled at startup")

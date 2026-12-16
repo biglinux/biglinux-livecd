@@ -177,6 +177,10 @@ msgstr "ダークテーマ"
 msgid "Light Theme"
 msgstr "ライトテーマ"
 
+#: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py
+msgid "Choose your language"
+msgstr "言語を選択してください"
+
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:206
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:210
 #: biglinux-livecd/usr/share/biglinux/livecd/ui/language_view.py:238

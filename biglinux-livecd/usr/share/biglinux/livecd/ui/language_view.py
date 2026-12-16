@@ -8,9 +8,10 @@ import subprocess
 import tempfile
 import threading
 import unicodedata
-from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import accessibility
+import screen_reader
 from accessibility import announce, set_speak_voice
 from config import LanguageSelection
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
@@ -23,6 +24,8 @@ from suggested_locale import (
 from translations import _
 
 logger = get_logger()
+
+_PAGE_ROWS = 5
 
 # Clean native language names for screen reader pronunciation.
 # Maps the 2-letter lang prefix to a short, clear native name.
@@ -133,7 +136,9 @@ def voice_config_for_locale(locale_code):
             return val
     if "*" in _VOICE_MAP:
         return _VOICE_MAP["*"]
-    return ("espeak", "en", "en")
+    # Without the map, espeak-ng still has a voice for each language
+    voice = screen_reader.espeak_voice(locale_code)
+    return ("espeak", voice, voice)
 
 
 def normalize_string(s: str) -> str:
@@ -152,12 +157,13 @@ class LanguageListItem(GObject.Object):
 
     __gtype_name__ = "LanguageListItem"
 
-    def __init__(self, url, name, nameOrig, flag, code):
+    def __init__(self, url, name, nameOrig, flag, code, countryOrig=""):
         super().__init__()
         self.url = url
         self.name = name
         self.name_orig = nameOrig
         self.code = code
+        self.country_orig = countryOrig
 
         # This logic works for any path, including /usr/share/circle-flags-svg/br.svg
         self.flag_icon_name = os.path.splitext(os.path.basename(flag))[0]
@@ -165,20 +171,73 @@ class LanguageListItem(GObject.Object):
         # Normalization is done on-the-fly, which is fast enough for this dataset.
         self.normalized_name = normalize_string(name)
         self.normalized_name_orig = normalize_string(nameOrig)
+        self.normalized_country = normalize_string(countryOrig)
+
+    @property
+    def heading(self) -> str:
+        """Language and country in that language, e.g. "Português, Brasil"."""
+        native_name = _NATIVE_LANG_NAMES.get(self.code[:2], self.name_orig)
+        country = self.country_orig or self.name.partition(" - ")[2]
+        return f"{native_name}, {country}" if country else native_name
 
 
-class LanguageRow(Gtk.Box):
-    """Typed widget references owned by a recycled language row."""
+class LanguageChild(Gtk.FlowBoxChild):
+    """The one row of a language.
 
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.flag = Gtk.Image()
-        self.name_label = Gtk.Label()
-        self.orig_label = Gtk.Label()
-        # The row outlives the language shown in it: GridView recycles rows as
-        # the list scrolls or is filtered. The click handler reads this rather
-        # than closing over whichever item happened to be bound at the time.
-        self.item: LanguageListItem | None = None
+    It is never given another language: screen readers remember the language of
+    each object they have read, so a reused row would keep the previous voice.
+    """
+
+    def __init__(self, item: LanguageListItem):
+        super().__init__()
+        self.item = item
+        self.set_child(self._build_row(item))
+        self.update_property([Gtk.AccessibleProperty.LABEL], [item.heading])
+
+    @staticmethod
+    def _build_row(item: LanguageListItem) -> Gtk.Box:
+        row = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            halign=Gtk.Align.FILL,
+            valign=Gtk.Align.CENTER,
+            margin_start=30,
+            margin_end=30,
+            height_request=100,
+        )
+        content_box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=20,
+            height_request=100,
+            halign=Gtk.Align.START,
+            valign=Gtk.Align.CENTER,
+        )
+        flag = Gtk.Image(
+            icon_name=item.flag_icon_name,
+            pixel_size=36,
+            accessible_role=Gtk.AccessibleRole.PRESENTATION,
+        )
+        labels = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=2,
+            halign=Gtk.Align.START,
+            valign=Gtk.Align.CENTER,
+        )
+        # The child carries the accessible name; the labels are only visual
+        for text, css_class in ((item.heading, "heading"), (item.name, "caption")):
+            label = Gtk.Label(
+                label=text,
+                halign=Gtk.Align.START,
+                wrap=True,
+                justify=Gtk.Justification.LEFT,
+                accessible_role=Gtk.AccessibleRole.PRESENTATION,
+            )
+            label.add_css_class(css_class)
+            labels.append(label)
+        content_box.append(flag)
+        content_box.append(labels)
+        row.append(content_box)
+        row.set_cursor_from_name("pointer")
+        return row
 
 
 class LanguageView(Adw.Bin):
@@ -192,7 +251,9 @@ class LanguageView(Adw.Bin):
         super().__init__(**kwargs)
 
         self.set_vexpand(True)
-        self._store = Gio.ListStore(item_type=LanguageListItem)
+        self._children: list[LanguageChild] = []
+        self._rank: dict[str, int] = {}
+        self._init_speech_state()
         self.filter_timeout_id = 0
         self._suggestion_monitor: Gio.FileMonitor | None = None
 
@@ -203,7 +264,11 @@ class LanguageView(Adw.Bin):
 
     def _build_ui(self):
         root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        search_clamp = Adw.Clamp(maximum_size=400, margin_top=45, margin_bottom=10)
+        self.title_label = Gtk.Label(label=_("Choose your language"), margin_top=24)
+        self.title_label.add_css_class("title-2")
+        root_box.append(self.title_label)
+
+        search_clamp = Adw.Clamp(maximum_size=400, margin_top=6, margin_bottom=10)
         self.search_entry = Gtk.SearchEntry(
             placeholder_text=_("Search for a language...")
         )
@@ -225,30 +290,42 @@ class LanguageView(Adw.Bin):
         grid_clamp = Adw.Clamp(maximum_size=1000)
         scrolled_window.set_child(grid_clamp)
 
-        factory = Gtk.SignalListItemFactory()
-        factory.connect("setup", self._on_factory_setup)
-        factory.connect("bind", self._on_factory_bind)
-
-        self.grid_view = Gtk.GridView(
-            model=self._create_filtered_model(),
-            factory=factory,
-            max_columns=3,
-            min_columns=3,
+        self.flow_box = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.SINGLE,
+            activate_on_single_click=True,
+            max_children_per_line=3,
+            min_children_per_line=3,
+            homogeneous=True,
+            valign=Gtk.Align.START,
         )
-        self.grid_view.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            [_("Search for a language...")],
+        self.flow_box.add_css_class("language-list")
+        self.flow_box.update_property(
+            [Gtk.AccessibleProperty.LABEL], [_("Choose your language")]
         )
-        self.grid_view.connect("activate", self._on_grid_view_activate)
-        grid_clamp.set_child(self.grid_view)
+        self.flow_box.set_filter_func(lambda child: self._filter_func(child.item))
+        self.flow_box.set_sort_func(
+            lambda a, b: self._rank[a.item.code] - self._rank[b.item.code]
+        )
+        self.flow_box.connect(
+            "child-activated", lambda _box, child: self._activate_item(child.item)
+        )
+        self.flow_box.connect("selected-children-changed", self._on_selection_changed)
+        focus = Gtk.EventControllerFocus()
+        focus.connect("leave", lambda *_args: screen_reader.restore_language())
+        self.flow_box.add_controller(focus)
+        grid_clamp.set_child(self.flow_box)
 
         return root_box
 
     def _retranslate_ui(self):
         """Updates translatable text within the language view."""
+        self.title_label.set_label(_("Choose your language"))
         self.search_entry.set_placeholder_text(_("Search for a language..."))
         self.search_entry.update_property(
             [Gtk.AccessibleProperty.LABEL], [_("Search for a language...")]
+        )
+        self.flow_box.update_property(
+            [Gtk.AccessibleProperty.LABEL], [_("Choose your language")]
         )
 
     def _load_languages(self):
@@ -268,7 +345,9 @@ class LanguageView(Adw.Bin):
                     item.code, item.name, suggested_locale
                 )
             )
-            self._store.splice(0, 0, language_data)
+            self._rank = {item.code: rank for rank, item in enumerate(language_data)}
+            for item in language_data:
+                self._add_language(item)
             GLib.idle_add(self._post_load_setup)
             # Save for later precache when voice preview is enabled
             self._language_data = language_data
@@ -281,23 +360,66 @@ class LanguageView(Adw.Bin):
 
         return GLib.SOURCE_REMOVE
 
-    def _create_filtered_model(self):
-        self.filter = Gtk.CustomFilter.new(self._filter_func, None)
-        self.filter_model = Gtk.FilterListModel(model=self._store, filter=self.filter)
-        self.selection_model = Gtk.SingleSelection(model=self.filter_model)
-        self.selection_model.connect("selection-changed", self._on_selection_changed)
+    def _init_speech_state(self):
         self._espeak_proc = None
         self._speak_timeout_id = 0
         self._tts_gen = 0
         self._voice_preview_enabled = (
-            False  # TTS off by default; Super+Alt+S enables it
+            False  # The wizard's own voice, used only without Orca
         )
         # speech-dispatcher client for fast cancel (avoids subprocess overhead)
         self._spd_client = None
         self._spd_scope_all = None
         self._speechd_connection_attempted = False
 
-        return self.selection_model
+    def _add_language(self, item):
+        child = LanguageChild(item)
+        focus = Gtk.EventControllerFocus()
+        focus.connect("enter", lambda *_args: self._on_child_focused(child))
+        child.add_controller(focus)
+        self._children.append(child)
+        self.flow_box.append(child)
+
+    def _on_child_focused(self, child):
+        # Before the screen reader asks for it, which happens later in the loop
+        screen_reader.follow_language(child.item.code)
+        # Tab moves the focus alone; Enter must choose what was just read
+        self.flow_box.select_child(child)
+
+    def _selected_child(self):
+        selected = self.flow_box.get_selected_children()
+        return selected[0] if selected else None
+
+    def _move_focus(self, keyval) -> bool:
+        """Arrow, page, Home and End keys over the rows the search left visible.
+
+        FlowBox only moves from a cursor it set itself, not from a row that
+        was given the focus, which is how this page starts and follows a search.
+        """
+        current = self.flow_box.get_focus_child()
+        visible = self._visible_children()
+        if current not in visible:
+            return False
+        position = visible.index(current)
+        columns = self.flow_box.get_max_children_per_line()
+        target = {
+            Gdk.KEY_Left: position - 1,
+            Gdk.KEY_Right: position + 1,
+            Gdk.KEY_Up: position - columns,
+            Gdk.KEY_Down: position + columns,
+            Gdk.KEY_Page_Up: max(position - columns * _PAGE_ROWS, 0),
+            Gdk.KEY_Page_Down: min(position + columns * _PAGE_ROWS, len(visible) - 1),
+            Gdk.KEY_Home: 0,
+            Gdk.KEY_End: len(visible) - 1,
+        }[keyval]
+        if 0 <= target < len(visible):
+            visible[target].grab_focus()
+        # At an edge the focus stays, instead of leaving the list
+        return True
+
+    def _visible_children(self):
+        shown = [c for c in self._children if self._filter_func(c.item)]
+        return sorted(shown, key=lambda child: self._rank[child.item.code])
 
     def _connect_speechd(self):
         if self._speechd_connection_attempted:
@@ -318,7 +440,7 @@ class LanguageView(Adw.Bin):
         if hasattr(self, "_language_data") and self._language_data:
             self._start_kokoro_precache(self._language_data)
 
-    def _cancel_orca(self):
+    def _cancel_speechd(self):
         """Cancel ALL speech-dispatcher clients (including ORCA) instantly."""
         if self._spd_client and self._spd_scope_all:
             try:
@@ -327,9 +449,9 @@ class LanguageView(Adw.Bin):
                 pass
 
     def _on_selection_changed(  # noqa: C901 - coordinates cancellable TTS backends
-        self, selection_model, position, _n_items
+        self, _flow_box
     ):
-        """Speak the selected language name using Kokoro TTS or espeak-ng fallback."""
+        """Without Orca, speak the selected language with the wizard's own voice."""
         # Cancel any pending delayed speak
         if self._speak_timeout_id > 0:
             GLib.source_remove(self._speak_timeout_id)
@@ -346,31 +468,22 @@ class LanguageView(Adw.Bin):
                 self._espeak_proc.wait()
         self._espeak_proc = None
         self._tts_gen += 1
+        child = self._selected_child()
+        if child is None:
+            return
+        item = child.item
         # Always update the global speak voice for other screens
-        selected = selection_model.get_selected()
-        if selected != Gtk.INVALID_LIST_POSITION:
-            item = selection_model.get_item(selected)
-            if item:
-                engine, voice, lang_code = voice_config_for_locale(item.code)
-                if engine == "kokoro":
-                    set_speak_voice(voice, lang_code)
-        # Voice preview is off by default until user activates accessibility
-        if not self._voice_preview_enabled:
+        engine, voice, lang_code = voice_config_for_locale(item.code)
+        if engine == "kokoro":
+            set_speak_voice(voice, lang_code)
+        # Orca reads the row itself; two voices at once are unintelligible
+        if not self._voice_preview_enabled or screen_reader.active():
             return
-        if selected == Gtk.INVALID_LIST_POSITION:
-            return
-        item = selection_model.get_item(selected)
-        if not item:
-            return
-        # Cancel ORCA speech for ALL languages
-        self._cancel_orca()
+        self._cancel_speechd()
         # Build text to speak
-        parts = item.name.split(" - ", 1)
-        country = parts[1] if len(parts) > 1 else ""
-        native_name = _NATIVE_LANG_NAMES.get(item.code[:2], item.name_orig)
-        text = f"{native_name}, {country}" if country else native_name
-        # voice and lang_code already set above
-        if engine == "kokoro" and _HAS_KOKO:
+        text = item.heading
+        kokoro = _HAS_KOKO and not accessibility.KOKORO_CRASHED.is_set()
+        if engine == "kokoro" and kokoro:
             cache_key = f"{voice}:{lang_code}:{text}"
             with _KOKORO_CACHE_LOCK:
                 cached_wav = _KOKORO_WAV_CACHE.get(cache_key)
@@ -398,7 +511,7 @@ class LanguageView(Adw.Bin):
     def _do_espeak(self, voice, text):
         """Speak with espeak-ng in native voice."""
         self._speak_timeout_id = 0
-        self._cancel_orca()
+        self._cancel_speechd()
         try:
             self._espeak_proc = subprocess.Popen(
                 ["espeak-ng", "-v", voice, "--", text],
@@ -412,10 +525,10 @@ class LanguageView(Adw.Bin):
     def _play_wav(self, wav_path):
         """Play a cached WAV file instantly."""
         self._speak_timeout_id = 0
-        self._cancel_orca()
+        self._cancel_speechd()
         try:
             self._espeak_proc = subprocess.Popen(
-                ["paplay", wav_path],
+                ["pw-play", wav_path],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -443,6 +556,8 @@ class LanguageView(Adw.Bin):
                 stderr=subprocess.DEVNULL,
                 timeout=30,
             )
+            if proc.returncode < 0:
+                accessibility.KOKORO_CRASHED.set()
             if (
                 proc.returncode == 0
                 and os.path.isfile(tmpwav)
@@ -470,8 +585,12 @@ class LanguageView(Adw.Bin):
         self._kokoro_generate(voice, lang_code, text, cache_key)
         with _KOKORO_CACHE_LOCK:
             cached_wav = _KOKORO_WAV_CACHE.get(cache_key)
-        if cached_wav and self._tts_gen == gen:
+        if self._tts_gen != gen:
+            return
+        if cached_wav:
             GLib.idle_add(self._play_wav, cached_wav)
+        else:
+            GLib.idle_add(self._do_espeak, lang_code, text)
 
     def _start_kokoro_precache(self, language_data):
         """Launch background pre-generation of Kokoro WAVs for all supported locales."""
@@ -484,10 +603,7 @@ class LanguageView(Adw.Bin):
             engine, voice, lang_code = voice_config_for_locale(item.code)
             if engine != "kokoro":
                 continue
-            parts = item.name.split(" - ", 1)
-            country = parts[1] if len(parts) > 1 else ""
-            native_name = _NATIVE_LANG_NAMES.get(item.code[:2], item.name_orig)
-            text = f"{native_name}, {country}" if country else native_name
+            text = item.heading
             cache_key = f"{voice}:{lang_code}:{text}"
             priority = favorites.get(item.code, 999)
             tasks.append((priority, voice, lang_code, text, cache_key))
@@ -499,6 +615,8 @@ class LanguageView(Adw.Bin):
     def _precache_worker(self, tasks):
         """Background: sequentially generate Kokoro WAVs, favorites first."""
         for _priority, voice, lang_code, text, cache_key in tasks:
+            if accessibility.KOKORO_CRASHED.is_set():
+                return
             with _KOKORO_CACHE_LOCK:
                 if cache_key in _KOKORO_WAV_CACHE:
                     continue
@@ -539,18 +657,20 @@ class LanguageView(Adw.Bin):
         # Moving the list under someone who already searched or picked another
         # language would take their choice away; the suggestion only replaces
         # the untouched default.
-        if self.search_entry.get_text() or self.selection_model.get_selected() not in (
-            0,
-            Gtk.INVALID_LIST_POSITION,
+        selected = self._selected_child()
+        if self.search_entry.get_text() or (
+            selected is not None and self._rank[selected.item.code] != 0
         ):
             return
         language_data = sorted(
             self._language_data,
             key=lambda item: language_sort_key(item.code, item.name, suggested_locale),
         )
-        self._store.splice(0, self._store.get_n_items(), language_data)
         self._language_data = language_data
-        self._select_first_item_after_filter()
+        self._rank = {item.code: rank for rank, item in enumerate(language_data)}
+        self.flow_box.invalidate_sort()
+        had_focus = self.flow_box.get_focus_child() is not None
+        self._select_first_item_after_filter(focus=had_focus)
 
     def _activate_item(self, item):
         if not item:
@@ -562,29 +682,28 @@ class LanguageView(Adw.Bin):
             LanguageSelection(code=item.code, name=item.name, url_params=params_flat)
         )
 
-    def _on_grid_view_activate(self, grid_view, position):
-        selection_model = grid_view.get_model()
-        item = selection_model.get_item(position)
-        if item:
-            self._activate_item(item)
-
     def _on_search_changed(self, entry):
         if self.filter_timeout_id > 0:
             GLib.source_remove(self.filter_timeout_id)
         self.filter_timeout_id = GLib.timeout_add(50, self._trigger_filter_update)
 
     def _trigger_filter_update(self):
-        self.filter.changed(Gtk.FilterChange.DIFFERENT)
-        GLib.idle_add(self._select_first_item_after_filter)
+        self.flow_box.invalidate_filter()
+        count = len(self._visible_children())
+        # Focus moves too, so the first match is what gets read
+        GLib.idle_add(self._select_first_item_after_filter, True)
         # Announce results count for screen readers
-        count = self.filter_model.get_n_items()
         GLib.idle_add(lambda c=count: announce(self, _("%d results") % c))
         self.filter_timeout_id = 0
         return GLib.SOURCE_REMOVE
 
-    def _select_first_item_after_filter(self):
-        if self.selection_model.get_n_items() > 0:
-            self.selection_model.set_selected(0)
+    def _select_first_item_after_filter(self, focus=False):
+        visible = self._visible_children()
+        if visible:
+            self.flow_box.select_child(visible[0])
+            if focus and self.get_mapped():
+                visible[0].grab_focus()
+        return GLib.SOURCE_REMOVE
 
     def _post_load_setup(self):
         self._select_first_item_after_filter()
@@ -596,126 +715,38 @@ class LanguageView(Adw.Bin):
         # Another page may have been shown since this callback was queued.
         if not self.get_mapped():
             return GLib.SOURCE_REMOVE
-        selected = self.selection_model.get_selected()
-        if selected != Gtk.INVALID_LIST_POSITION:
-            self.grid_view.scroll_to(selected, Gtk.ListScrollFlags.FOCUS, None)
-        self.grid_view.grab_focus()
+        child = self._selected_child()
+        if child is not None:
+            child.grab_focus()
         return GLib.SOURCE_REMOVE
 
-    def _filter_func(self, item, _user_data):
+    def _filter_func(self, item):
         query = normalize_string(self.search_entry.get_text())
         if not query:
             return True
-        return query in item.normalized_name or query in item.normalized_name_orig
-
-    def _on_factory_setup(self, factory, list_item):
-        root_box = LanguageRow(
-            orientation=Gtk.Orientation.VERTICAL,
-            halign=Gtk.Align.FILL,
-            valign=Gtk.Align.CENTER,
-            margin_top=0,
-            margin_bottom=0,
-            margin_start=30,
-            margin_end=30,
-            height_request=100,
+        return (
+            query in item.normalized_name
+            or query in item.normalized_name_orig
+            or query in item.normalized_country
         )
-        content_box = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL,
-            spacing=20,
-            height_request=100,
-            halign=Gtk.Align.START,
-            valign=Gtk.Align.CENTER,
-        )
-
-        flag_widget = Gtk.Image(
-            pixel_size=36,
-            accessible_role=Gtk.AccessibleRole.PRESENTATION,
-        )
-
-        labels = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL,
-            spacing=2,
-            halign=Gtk.Align.START,
-            valign=Gtk.Align.CENTER,
-        )
-        name_label, orig_name_label = self._build_language_labels()
-        labels.append(name_label)
-        labels.append(orig_name_label)
-        content_box.append(flag_widget)
-        content_box.append(labels)
-        root_box.append(content_box)
-        root_box.flag = flag_widget
-        root_box.name_label = name_label
-        root_box.orig_label = orig_name_label
-        # Once per row, not once per bind: a controller added on bind stays on
-        # the recycled row, so after a little scrolling one click fired several
-        # times, each for a language the row no longer showed.
-        click_gesture = Gtk.GestureClick.new()
-        click_gesture.connect("released", self._on_item_clicked)
-        root_box.add_controller(click_gesture)
-        list_item.set_child(root_box)
-        try:
-            root_box.set_cursor(Gdk.Cursor.new_from_name("pointer", None))
-        except Exception:
-            pass
-
-    @staticmethod
-    def _build_language_labels() -> tuple[Gtk.Label, Gtk.Label]:
-        name_label = Gtk.Label(
-            halign=Gtk.Align.START,
-            wrap=True,
-            justify=Gtk.Justification.LEFT,
-        )
-        name_label.add_css_class("heading")
-        orig_name_label = Gtk.Label(
-            halign=Gtk.Align.START,
-            wrap=True,
-            justify=Gtk.Justification.LEFT,
-            accessible_role=Gtk.AccessibleRole.PRESENTATION,
-        )
-        orig_name_label.add_css_class("caption")
-        return name_label, orig_name_label
-
-    def _on_factory_bind(self, factory, list_item):
-        item = list_item.get_item()
-        root_box = list_item.get_child()
-        if not isinstance(item, LanguageListItem) or not isinstance(
-            root_box, LanguageRow
-        ):
-            return
-
-        # Build native name heading: e.g. "Português, Brazil" or "English, United States"
-        parts = item.name.split(" - ", 1)
-        country = parts[1] if len(parts) > 1 else ""
-        native_name = _NATIVE_LANG_NAMES.get(item.code[:2], item.name_orig)
-        heading_text = f"{native_name}, {country}" if country else native_name
-
-        # Heading: visual text
-        root_box.name_label.set_label(heading_text)
-        # Caption: English name (PRESENTATION — ORCA doesn't read)
-        root_box.orig_label.set_label(item.name)
-
-        root_box.flag.set_from_icon_name(item.flag_icon_name)
-        root_box.item = item
-
-    def _on_item_clicked(self, gesture, n_press, _x, _y):
-        if n_press != 1 or gesture.get_current_button() != Gdk.BUTTON_PRIMARY:
-            return
-        row = gesture.get_widget()
-        if isinstance(row, LanguageRow) and row.item is not None:
-            self._activate_item(row.item)
 
     def handle_global_key_press(self, keyval):
+        if keyval in (
+            Gdk.KEY_Left,
+            Gdk.KEY_Right,
+            Gdk.KEY_Up,
+            Gdk.KEY_Down,
+            Gdk.KEY_Page_Up,
+            Gdk.KEY_Page_Down,
+            Gdk.KEY_Home,
+            Gdk.KEY_End,
+        ):
+            return self._move_focus(keyval)
         if keyval == Gdk.KEY_Return or keyval == Gdk.KEY_KP_Enter:
-            selection_model = self.selection_model
-            if (
-                selection_model
-                and selection_model.get_selected() != Gtk.INVALID_LIST_POSITION
-            ):
-                item = selection_model.get_item(selection_model.get_selected())
-                if item:
-                    self._activate_item(item)
-                    return True
+            child = self._selected_child()
+            if child is not None and child in self._visible_children():
+                self._activate_item(child.item)
+                return True
         elif keyval == Gdk.KEY_BackSpace:
             current_text = self.search_entry.get_text()
             if current_text:

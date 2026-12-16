@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -13,6 +14,7 @@ STARTBIGLIVE = PACKAGE / "usr/bin/startbiglive"
 sys.path.insert(0, str(LIVECD_SRC))
 
 from services import SystemService  # noqa: E402
+from xkb_names import layout_description  # noqa: E402
 
 
 def test_live_state_atomic_publish_does_not_request_durability(
@@ -226,3 +228,35 @@ apply_installed_keyboard_config
         assert "DefaultIM=keyboard-br\n" in fcitx_profile
         assert "Name=keyboard-br\n" in fcitx_profile
     assert "chown:1000:1000 " in command_log.read_text(encoding="utf-8")
+
+
+def test_layout_names_from_xkb(tmp_path: Path) -> None:
+    listing = tmp_path / "evdev.lst"
+    listing.write_text(
+        "! model\n"
+        "  pc105           Generic 105-key PC\n"
+        "! layout\n"
+        "  br              Portuguese (Brazil)\n"
+        "  us              English (US)\n"
+        "! variant\n"
+        "  intl            us: English (US, intl., with dead keys)\n"
+        "! option\n"
+        "  grp             Switching to another layout\n",
+        encoding="utf-8",
+    )
+
+    assert layout_description("br", listing) == "Portuguese (Brazil)"
+    assert (
+        layout_description("us(intl)", listing) == "English (US, intl., with dead keys)"
+    )
+    assert layout_description("grp", listing) is None
+    assert layout_description("br", tmp_path / "missing.lst") is None
+
+
+def test_each_language_names_its_country() -> None:
+    entries = json.loads(
+        (LIVECD_SRC / "assets/localization.json").read_text(encoding="utf-8")
+    )
+
+    assert entries
+    assert [entry["code"] for entry in entries if not entry.get("countryOrig")] == []

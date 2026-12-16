@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -77,6 +78,9 @@ def test_lists_nothing_outside_live(live) -> None:
     assert result.stdout == ""
 
 
+@pytest.mark.skipif(
+    shutil.which("pacman") is None, reason="pacman reads the rebuilt package"
+)
 def test_rebuilt_package_reads_as_installed(live, tmp_path: Path) -> None:
     command = (
         'source <(sed "/^case \\${1:-} in/,\\$d" "$0"); rebuild cowsay-3.8.4-1 "$1"'

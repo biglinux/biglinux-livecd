@@ -7,20 +7,19 @@
 .app-header {
     background-color: @window_bg_color;
 }
-.app-header button.step-current image {
-    animation: pulse-icon 2s ease-in-out infinite;
+/* The current step is underlined. A static mark: an endless animation would
+   keep redrawing the whole window on machines without a GPU. All three states
+   carry the border so the icons do not move when the state changes. */
+.app-header button.step-pending,
+.app-header button.step-current,
+.app-header button.step-completed {
+    border-radius: 0;
+    border-bottom: 6px solid transparent;
+    padding-bottom: 4px;
 }
 
-@keyframes pulse-icon {
-    0% {
-        transform: scale(1.0);
-    }
-    50% {
-        transform: scale(1.15);
-    }
-    100% {
-        transform: scale(1.0);
-    }
+.app-header button.step-current {
+    border-bottom-color: @theme_selected_bg_color;
 }
 
 .step-pending, .step-current, .step-completed {
@@ -32,10 +31,10 @@
 }
 
 .title-2 {
-font-size: 24px;
+font-size: 28px;
 color: #fff;
 text-shadow: 0 0px 3px #000, 0px 2px 3px #222;
-font-weight: 300;
+font-weight: 600;
 }
 
 
@@ -61,8 +60,8 @@ flowbox flowboxchild {
 
 flowbox flowboxchild:hover,
 flowbox flowboxchild:selected {
-    outline-color: alpha(@theme_selected_bg_color, 0.5);
-    background-color:  alpha(@theme_selected_bg_color, 0.05);
+    outline-color: @theme_selected_bg_color;
+    background-color: alpha(@theme_selected_bg_color, 0.12);
 }
 
 flowbox flowboxchild picture {
@@ -72,7 +71,7 @@ flowbox flowboxchild picture {
 
 .keyboard-item-card {
     min-height: 30px;
-    min-width: 100px;
+    min-width: 260px;
     border-radius: 9px;
     margin: 0px;
     padding: 14px 16px;
@@ -85,6 +84,11 @@ flowbox flowboxchild picture {
     transition: background 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
 }
 
+.layout-name {
+    font-size: 18px;
+    font-weight: 400;
+}
+
 /* FlowBox hover styled as pressed key */
 flowbox flowboxchild:hover .keyboard-item-card {
     background-image: linear-gradient(to bottom, #2a2a2a 10%, #3a3a3a 100%);
@@ -94,13 +98,8 @@ flowbox flowboxchild:hover .keyboard-item-card {
     transform: translateY(2px);
 }
 
-gridview child {
-    outline: 2px solid transparent;
-    outline-offset: -2px;
-    border-radius: 14px;
-}
-gridview child:hover,
-gridview child:selected {
-    outline-color: alpha(@theme_selected_bg_color, 0.5);
-    background-color:  alpha(@theme_selected_bg_color, 0.05);
+/* The language list: tighter than the other choices */
+flowbox.language-list flowboxchild {
+    margin: 0;
+    padding: 4px 0;
 }

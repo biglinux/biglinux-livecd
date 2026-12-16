@@ -478,7 +478,8 @@ def test_wizard_defers_noninitial_pages_and_accessibility_backends() -> None:
     assert "from ui.keyboard_view import KeyboardView" not in imports
     assert "from ui.desktop_view import DesktopView" not in imports
     assert "from ui.theme_view import ThemeView" not in imports
-    assert "GLib.timeout_add(500, ensure_orca_disabled)" in app_window
+    # The screen reader is never stopped behind its user's back
+    assert "ensure_orca_disabled" not in app_window
     assert '"ui.keyboard_view"' in app_window
     assert "GLib.idle_add(self._preload_next_module)" in app_window
     assert "if not lang_code or not is_accessibility_enabled():" in app_window
@@ -791,6 +792,8 @@ def test_livecd_tweaks_requires_marker_and_exact_flags(tmp_path: Path) -> None:
     }
     command = """
 source "$TEST_SCRIPT"
+# The machine running the tests may have no user with UID 1000
+id() { printf 'liveuser\\n'; }
 test_systemctl() { printf 'systemctl:%s\n' "$*" >>"$TEST_LOG"; }
 test_mount() { printf 'mount:%s\n' "$*" >>"$TEST_LOG"; }
 test_mountpoint() { return 1; }
@@ -848,7 +851,7 @@ main
     calls = log.read_text(encoding="utf-8")
     assert "systemctl:mask --runtime --now mhwd-live.service" in calls
     assert f"mount:--bind {executable} {executable}" not in calls
-    assert "chpasswd:" in calls and ":big\n" in calls
+    assert "chpasswd:liveuser:big\n" in calls
     assert "systemctl:restart sshd.service" in calls
     assert "WARNING: Live SSH enabled" in console.read_text(encoding="utf-8")
     assert "display-setup-script" not in wallpaper_config.read_text(encoding="utf-8")

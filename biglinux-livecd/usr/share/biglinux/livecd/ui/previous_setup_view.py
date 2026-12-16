@@ -56,6 +56,11 @@ class PreviousSetupView(Adw.Bin):
         page.append(buttons)
         self.set_child(page)
         self._message = f"{title}. {description}"
+        # A screen reader turned on now missed the announcement: it reads the
+        # question with the focused answer
+        self._recommended.update_property(
+            [Gtk.AccessibleProperty.DESCRIPTION], [self._message]
+        )
         self.connect("map", self._on_map)
 
     @staticmethod
