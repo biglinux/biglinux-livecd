@@ -791,6 +791,8 @@ def test_livecd_tweaks_requires_marker_and_exact_flags(tmp_path: Path) -> None:
     }
     command = """
 source "$TEST_SCRIPT"
+# The machine running the tests may have no user with UID 1000
+id() { printf 'liveuser\\n'; }
 test_systemctl() { printf 'systemctl:%s\n' "$*" >>"$TEST_LOG"; }
 test_mount() { printf 'mount:%s\n' "$*" >>"$TEST_LOG"; }
 test_mountpoint() { return 1; }
@@ -848,7 +850,7 @@ main
     calls = log.read_text(encoding="utf-8")
     assert "systemctl:mask --runtime --now mhwd-live.service" in calls
     assert f"mount:--bind {executable} {executable}" not in calls
-    assert "chpasswd:" in calls and ":big\n" in calls
+    assert "chpasswd:liveuser:big\n" in calls
     assert "systemctl:restart sshd.service" in calls
     assert "WARNING: Live SSH enabled" in console.read_text(encoding="utf-8")
     assert "display-setup-script" not in wallpaper_config.read_text(encoding="utf-8")
