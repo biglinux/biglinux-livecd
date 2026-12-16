@@ -100,8 +100,12 @@ class AppWindow(Adw.ApplicationWindow):
             if self.previous_setup
             else os.environ.get("LANG", "en_US").split(".")[0]
         )
-        if self.previous_setup:
+        # Locale declared for the chosen language, which Orca is started with
+        self._reading_code = (
             screen_reader.keep_language(self._spoken_language)
+            if self.previous_setup
+            else None
+        )
         self.set_title(_("BigLinux Setup"))
         self.update_property(
             [Gtk.AccessibleProperty.DESCRIPTION],
@@ -152,10 +156,8 @@ class AppWindow(Adw.ApplicationWindow):
         self.connect("map", self._schedule_initial_preload)
 
     def _enable_screen_reader(self) -> None:
-        set_accessibility_enabled(True)
         stop_speaking()
-        screen_reader.stop_saying()
-        if not screen_reader.start(self._use_own_voice, self._reading_language()):
+        if not screen_reader.start(self._use_own_voice, self._reading_code):
             self._use_own_voice()
             return
         # Orca takes a few seconds on slow machines
@@ -164,12 +166,6 @@ class AppWindow(Adw.ApplicationWindow):
             self._spoken_language,
         )
         self.system_service.set_screen_reader(True)
-
-    def _reading_language(self) -> str | None:
-        """Locale for Orca's own words, once a language was chosen."""
-        if self.config.language is None and not self.previous_setup:
-            return None
-        return screen_reader.follow_language(self._spoken_language)
 
     def _use_own_voice(self) -> None:
         """Without Orca, the wizard speaks by itself."""
@@ -550,9 +546,9 @@ class AppWindow(Adw.ApplicationWindow):
 
         os.environ["LANG"] = f"{locale_code}.UTF-8"
         self._spoken_language = locale_code
-        resolved = screen_reader.keep_language(locale_code)
-        if resolved:
-            screen_reader.restart(self._use_own_voice, resolved)
+        self._reading_code = screen_reader.keep_language(locale_code)
+        if self._reading_code:
+            screen_reader.restart(self._use_own_voice, self._reading_code)
 
         # Mark language step as completed
         self.completed_steps.add("language")
@@ -770,7 +766,7 @@ class AppWindow(Adw.ApplicationWindow):
         return False
 
     def _set_speechd_language(self, lang_code: str) -> None:
-        """Set speech-dispatcher language so ORCA speaks in the selected language."""
+        """Set the speech-dispatcher language of the selected locale."""
         if not lang_code or not is_accessibility_enabled():
             return
         try:

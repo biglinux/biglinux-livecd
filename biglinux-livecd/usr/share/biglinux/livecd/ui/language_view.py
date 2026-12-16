@@ -25,6 +25,8 @@ from translations import _
 
 logger = get_logger()
 
+_PAGE_ROWS = 5
+
 # Clean native language names for screen reader pronunciation.
 # Maps the 2-letter lang prefix to a short, clear native name.
 _NATIVE_LANG_NAMES = {
@@ -300,7 +302,7 @@ class LanguageView(Adw.Bin):
         self.flow_box.update_property(
             [Gtk.AccessibleProperty.LABEL], [_("Choose your language")]
         )
-        self.flow_box.set_filter_func(lambda child: self._filter_func(child.item, None))
+        self.flow_box.set_filter_func(lambda child: self._filter_func(child.item))
         self.flow_box.set_sort_func(
             lambda a, b: self._rank[a.item.code] - self._rank[b.item.code]
         )
@@ -389,7 +391,7 @@ class LanguageView(Adw.Bin):
         return selected[0] if selected else None
 
     def _move_focus(self, keyval) -> bool:
-        """Arrow, Home and End keys over the rows the search left visible.
+        """Arrow, page, Home and End keys over the rows the search left visible.
 
         FlowBox only moves from a cursor it set itself, not from a row that
         was given the focus, which is how this page starts and follows a search.
@@ -405,6 +407,8 @@ class LanguageView(Adw.Bin):
             Gdk.KEY_Right: position + 1,
             Gdk.KEY_Up: position - columns,
             Gdk.KEY_Down: position + columns,
+            Gdk.KEY_Page_Up: max(position - columns * _PAGE_ROWS, 0),
+            Gdk.KEY_Page_Down: min(position + columns * _PAGE_ROWS, len(visible) - 1),
             Gdk.KEY_Home: 0,
             Gdk.KEY_End: len(visible) - 1,
         }[keyval]
@@ -414,7 +418,7 @@ class LanguageView(Adw.Bin):
         return True
 
     def _visible_children(self):
-        shown = [c for c in self._children if self._filter_func(c.item, None)]
+        shown = [c for c in self._children if self._filter_func(c.item)]
         return sorted(shown, key=lambda child: self._rank[child.item.code])
 
     def _connect_speechd(self):
@@ -436,7 +440,7 @@ class LanguageView(Adw.Bin):
         if hasattr(self, "_language_data") and self._language_data:
             self._start_kokoro_precache(self._language_data)
 
-    def _cancel_orca(self):
+    def _cancel_speechd(self):
         """Cancel ALL speech-dispatcher clients (including ORCA) instantly."""
         if self._spd_client and self._spd_scope_all:
             try:
@@ -475,11 +479,9 @@ class LanguageView(Adw.Bin):
         # Orca reads the row itself; two voices at once are unintelligible
         if not self._voice_preview_enabled or screen_reader.active():
             return
-        # Cancel ORCA speech for ALL languages
-        self._cancel_orca()
+        self._cancel_speechd()
         # Build text to speak
         text = item.heading
-        # voice and lang_code already set above
         kokoro = _HAS_KOKO and not accessibility.KOKORO_CRASHED.is_set()
         if engine == "kokoro" and kokoro:
             cache_key = f"{voice}:{lang_code}:{text}"
@@ -509,7 +511,7 @@ class LanguageView(Adw.Bin):
     def _do_espeak(self, voice, text):
         """Speak with espeak-ng in native voice."""
         self._speak_timeout_id = 0
-        self._cancel_orca()
+        self._cancel_speechd()
         try:
             self._espeak_proc = subprocess.Popen(
                 ["espeak-ng", "-v", voice, "--", text],
@@ -523,7 +525,7 @@ class LanguageView(Adw.Bin):
     def _play_wav(self, wav_path):
         """Play a cached WAV file instantly."""
         self._speak_timeout_id = 0
-        self._cancel_orca()
+        self._cancel_speechd()
         try:
             self._espeak_proc = subprocess.Popen(
                 ["pw-play", wav_path],
@@ -718,7 +720,7 @@ class LanguageView(Adw.Bin):
             child.grab_focus()
         return GLib.SOURCE_REMOVE
 
-    def _filter_func(self, item, _user_data):
+    def _filter_func(self, item):
         query = normalize_string(self.search_entry.get_text())
         if not query:
             return True
@@ -734,6 +736,8 @@ class LanguageView(Adw.Bin):
             Gdk.KEY_Right,
             Gdk.KEY_Up,
             Gdk.KEY_Down,
+            Gdk.KEY_Page_Up,
+            Gdk.KEY_Page_Down,
             Gdk.KEY_Home,
             Gdk.KEY_End,
         ):

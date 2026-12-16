@@ -18,7 +18,6 @@ depends=(
     'curl'
     'dbus'
     'e2fsprogs'
-    # Screen reader of the setup wizard and of the live desktop
     'espeak-ng'
     'gettext'
     'gtk4'

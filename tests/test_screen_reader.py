@@ -22,8 +22,9 @@ sys.path.insert(0, str(PACKAGE / "usr/share/biglinux/livecd"))
 
 import accessibility  # noqa: E402
 import screen_reader  # noqa: E402
+from gi.repository import Gdk  # noqa: E402
 from services import SystemService  # noqa: E402
-from ui import language_view  # noqa: E402
+from ui import app_window, language_view  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -283,3 +284,43 @@ def test_preview_survives_kokoro_crash(monkeypatch) -> None:
     )
     assert spoken == [("pt-br", "Teclado")]
     assert accessibility.KOKORO_CRASHED.is_set()
+
+
+@pytest.mark.parametrize(
+    ("key", "row"), [(Gdk.KEY_Page_Down, 16), (Gdk.KEY_Page_Up, 0)]
+)
+def test_page_keys_move_focus(key, row) -> None:
+    focused = []
+    rows = [
+        SimpleNamespace(grab_focus=lambda i=i: focused.append(i)) for i in range(30)
+    ]
+    view = SimpleNamespace(
+        flow_box=SimpleNamespace(
+            get_focus_child=lambda: rows[1], get_max_children_per_line=lambda: 3
+        ),
+        _visible_children=lambda: rows,
+    )
+    assert language_view.LanguageView._move_focus(view, key)
+    assert focused == [row]
+
+
+def test_starting_orca_keeps_focused_locale(declared, monkeypatch) -> None:
+    started = []
+    monkeypatch.setattr(accessibility, "_accessibility_enabled", True)
+    monkeypatch.setattr(screen_reader, "say", lambda *_args: None)
+    monkeypatch.setattr(
+        screen_reader, "start", lambda _fail, code: started.append(code) or True
+    )
+    screen_reader.keep_language("pt_BR")
+    screen_reader.follow_language("en_US")
+    window = SimpleNamespace(
+        config=SimpleNamespace(language=object()),
+        previous_setup=None,
+        system_service=SimpleNamespace(set_screen_reader=lambda _enabled: None),
+        _spoken_language="pt_BR",
+        _reading_code="pt_BR",
+        _use_own_voice=None,
+    )
+    app_window.AppWindow._enable_screen_reader(window)
+    assert started == ["pt_BR"]
+    assert declared == ["en_US.UTF-8"]
