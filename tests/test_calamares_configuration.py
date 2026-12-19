@@ -148,23 +148,76 @@ def test_packages_configuration_yaml_and_invalid_name(
 ) -> None:
     output = tmp_path / "packages.conf"
     monkeypatch.setitem(install_service.CALAMARES_CONFIGS, "packages", output)
-    config = SimpleNamespace(
-        packages_to_remove=["old-package"], packages_to_install=["new-package"]
-    )
+    config = SimpleNamespace(packages_to_remove=["old-package"])
     owner = SimpleNamespace(
         _current_config=config,
         logger=SimpleNamespace(debug=lambda *_args: None, error=lambda *_args: None),
     )
     assert install_service.InstallService._configure_package_settings(owner)
-    operations = yaml.safe_load(output.read_text(encoding="utf-8"))["operations"]
-    assert operations == [
-        {"remove": ["old-package"]},
-        {"install": ["new-package"]},
-    ]
-    config.packages_to_install = ['bad"\nname']
+    configuration = yaml.safe_load(output.read_text(encoding="utf-8"))
+    assert configuration["skip_if_no_internet"] is False
+    assert configuration["operations"] == [{"remove": ["old-package"]}]
+
+    # Calamares reads a profile's template until the installer replaces it.
+    config.packages_to_remove = []
+    assert install_service.InstallService._configure_package_settings(owner)
+    generated = yaml.safe_load(output.read_text(encoding="utf-8"))
+    profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+    for template in sorted(profiles.glob("*/modules/packages.conf")):
+        assert yaml.safe_load(template.read_text(encoding="utf-8")) == generated, (
+            template
+        )
+
+    config.packages_to_remove = ['bad"\nname']
     assert not install_service.InstallService._configure_package_settings(owner)
-    config.packages_to_install = ["--cascade"]
+    config.packages_to_remove = ["--cascade"]
     assert not install_service.InstallService._configure_package_settings(owner)
+
+
+def test_offline_installation_removes_unchecked_programs(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Guards: regression: Calamares skipped the removals without internet."""
+    module_file = Path("/usr/lib/calamares/modules/packages/main.py")
+    if not module_file.is_file():
+        pytest.skip("calamares is not installed")
+    output = tmp_path / "packages.conf"
+    monkeypatch.setitem(install_service.CALAMARES_CONFIGS, "packages", output)
+    owner = SimpleNamespace(
+        _current_config=SimpleNamespace(packages_to_remove=["kmines", "kpat"]),
+        logger=SimpleNamespace(error=lambda *_args: None),
+    )
+    assert install_service.InstallService._configure_package_settings(owner)
+
+    commands: list[list[str]] = []
+    storage = {"hasInternet": False, "locale": "pt-br"}
+    utils = SimpleNamespace(
+        check_target_env_call=None,
+        target_env_call=None,
+        target_env_process_output=lambda command, *_args: commands.append(command),
+        gettext_path=lambda: None,
+        gettext_languages=list,
+        debug=lambda *_args: None,
+        warning=lambda *_args: None,
+    )
+    libcalamares = SimpleNamespace(
+        globalstorage=SimpleNamespace(value=storage.get, contains=storage.__contains__),
+        job=SimpleNamespace(
+            configuration=yaml.safe_load(output.read_text(encoding="utf-8")),
+            setprogress=lambda _fraction: None,
+        ),
+        utils=utils,
+    )
+    monkeypatch.setitem(sys.modules, "libcalamares", libcalamares)
+    monkeypatch.setitem(sys.modules, "libcalamares.utils", utils)
+    specification = importlib.util.spec_from_file_location("packages", module_file)
+    assert specification is not None and specification.loader is not None
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+
+    assert module.run() is None
+    assert [command[:2] for command in commands] == [["pacman", "-Rs"]]
+    assert commands[0][-2:] == ["kmines", "kpat"]
 
 
 def test_pacman_required_by_parses_wrapped_values(monkeypatch) -> None:
@@ -238,7 +291,6 @@ def test_install_only_journey_generates_packages_configuration(
         lambda: called.append("packages") is None,
     )
     config = install_service.InstallationConfig()
-    config.packages_to_install = ["new-package"]
 
     assert service.configure_installation(config)
     assert called == ["packages"]
