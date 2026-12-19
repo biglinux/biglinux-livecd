@@ -58,14 +58,12 @@ class InstallationConfig:
 
     filesystem_type: str = "btrfs"
     packages_to_remove: list[str] = field(default_factory=list)
-    packages_to_install: list[str] = field(default_factory=list)
     sfs_folder: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "filesystem_type": self.filesystem_type,
             "packages_to_remove": self.packages_to_remove,
-            "packages_to_install": self.packages_to_install,
             "sfs_folder": self.sfs_folder,
         }
 
@@ -177,20 +175,18 @@ unpack:
         return write_text_file(content, CALAMARES_CONFIGS["unpackfs"])
 
     def _configure_package_settings(self) -> bool:
-        packages = (
-            self._current_config.packages_to_remove
-            + self._current_config.packages_to_install
-        )
+        packages = self._current_config.packages_to_remove
         package_pattern = re.compile(r"^[a-z0-9][a-z0-9@._+-]*$")
         if any(not package_pattern.fullmatch(package) for package in packages):
             self.logger.error("Package configuration contains an invalid name")
             return False
 
+        # Removals need no network, and skip_if_no_internet would skip them too.
         content = """---
 
 backend: pacman
 
-skip_if_no_internet: true
+skip_if_no_internet: false
 update_db: false
 update_system: false
 
@@ -199,23 +195,9 @@ pacman:
     disable_download_timeout: true
     needed_only: true
 """
-        if (
-            self._current_config.packages_to_remove
-            or self._current_config.packages_to_install
-        ):
-            content += "\noperations:\n"
-            if self._current_config.packages_to_remove:
-                content += "    - remove:\n"
-                content += "".join(
-                    f"        - {package}\n"
-                    for package in self._current_config.packages_to_remove
-                )
-            if self._current_config.packages_to_install:
-                content += "    - install:\n"
-                content += "".join(
-                    f"        - {package}\n"
-                    for package in self._current_config.packages_to_install
-                )
+        if packages:
+            content += "\noperations:\n    - remove:\n"
+            content += "".join(f"        - {package}\n" for package in packages)
         return write_text_file(content, CALAMARES_CONFIGS["packages"])
 
     def start_installation(

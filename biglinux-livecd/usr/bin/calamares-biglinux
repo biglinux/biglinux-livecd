@@ -377,6 +377,23 @@ if [[ -f $calamares_state_directory/start_calamares && ! -L $calamares_state_dir
 	copy_gnome_preference org.gnome.desktop.interface color-scheme \
 		/org/gnome/desktop/interface/color-scheme || true
 
+	# Calamares holds its first page until its internet check ends, and the
+	# check has no timeout. NetworkManager has already checked, so Calamares
+	# reads its answer: a file that exists only when it found internet.
+	internet_answer=$calamares_state_directory/internet
+	rm -f -- "$internet_answer"
+	connectivity=$(nmcli networking connectivity 2>/dev/null)
+	if [[ $connectivity == full ]]; then
+		printf '%s\n' "$connectivity" >"$internet_answer" || connectivity=
+	fi
+	case $connectivity in
+	full | none | portal | limited)
+		sed -i "s|^\([[:space:]]*internetCheckUrl:\).*|\1 file://$internet_answer|" \
+			"$calamares_config_directory"/modules/welcome*.conf ||
+			printf '%s\n' 'calamares-biglinux: could not apply the internet check' >&2
+		;;
+	esac
+
 	env "${calamares_environment[@]}" dbus-run-session -- /usr/bin/calamares
 
 	session_log=/root/.cache/calamares/session.log

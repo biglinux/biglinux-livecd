@@ -210,7 +210,9 @@ Page {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: root.tr("A required condition is not satisfied. Review the items below before continuing.")
+                        text: config.requirementsModel && config.requirementsModel.satisfiedMandatory
+                              ? root.tr("A recommended condition is not satisfied. You can continue the installation.")
+                              : root.tr("A required condition is not satisfied. Review the items below before continuing.")
                         wrapMode: Text.WordWrap
                     }
                     ListView {
