@@ -5,6 +5,7 @@
 var byLanguage = {
     "be": {
         "Account preview": "Папярэдні прагляд уліковага запісу",
+        "A recommended condition is not satisfied. You can continue the installation.": "Рэкамендаваная ўмова не выканана. Вы можаце працягнуць усталяванне.",
         "A required condition is not satisfied. Review the items below before continuing.": "Неабходная ўмова не выканана. Праглядзіце пункты ніжэй, перш чым працягнуць.",
         "BigLinux has been installed on your computer.": "BigLinux усталяваны на ваш камп'ютар.",
         "BigLinux logo surrounded by slowly moving rings": "Лагатып BigLinux у атачэнні павольна рухомых кольцаў",
@@ -50,6 +51,7 @@ var byLanguage = {
     },
     "bg": {
         "Account preview": "Преглед на регистрацията",
+        "A recommended condition is not satisfied. You can continue the installation.": "Препоръчително условие не е изпълнено. Можете да продължите с инсталацията.",
         "A required condition is not satisfied. Review the items below before continuing.": "Необходимо условие не е изпълнено. Прегледайте елементите по-долу, преди да продължите.",
         "BigLinux has been installed on your computer.": "BigLinux е инсталиран на вашия компютър.",
         "BigLinux logo surrounded by slowly moving rings": "Логото на BigLinux, заобиколено от бавно движещи се пръстени",
@@ -95,6 +97,7 @@ var byLanguage = {
     },
     "cs": {
         "Account preview": "Náhled účtu",
+        "A recommended condition is not satisfied. You can continue the installation.": "Doporučená podmínka není splněna. V instalaci můžete pokračovat.",
         "A required condition is not satisfied. Review the items below before continuing.": "Požadovaná podmínka není splněna. Před pokračováním zkontrolujte položky níže.",
         "BigLinux has been installed on your computer.": "BigLinux byl nainstalován do vašeho počítače.",
         "BigLinux logo surrounded by slowly moving rings": "Logo BigLinux obklopené pomalu se pohybujícími prstenci",
@@ -140,6 +143,7 @@ var byLanguage = {
     },
     "da": {
         "Account preview": "Forhåndsvisning af kontoen",
+        "A recommended condition is not satisfied. You can continue the installation.": "En anbefalet betingelse er ikke opfyldt. Du kan fortsætte installationen.",
         "A required condition is not satisfied. Review the items below before continuing.": "En påkrævet betingelse er ikke opfyldt. Gennemgå punkterne nedenfor, før du fortsætter.",
         "BigLinux has been installed on your computer.": "BigLinux er installeret på din computer.",
         "BigLinux logo surrounded by slowly moving rings": "BigLinux-logo omgivet af langsomt bevægende ringe",
@@ -185,6 +189,7 @@ var byLanguage = {
     },
     "de": {
         "Account preview": "Kontovorschau",
+        "A recommended condition is not satisfied. You can continue the installation.": "Eine empfohlene Bedingung ist nicht erfüllt. Sie können die Installation fortsetzen.",
         "A required condition is not satisfied. Review the items below before continuing.": "Eine erforderliche Bedingung ist nicht erfüllt. Prüfen Sie die Punkte unten, bevor Sie fortfahren.",
         "BigLinux has been installed on your computer.": "BigLinux wurde auf Ihrem Computer installiert.",
         "BigLinux logo surrounded by slowly moving rings": "BigLinux-Logo, umgeben von langsam kreisenden Ringen",
@@ -230,6 +235,7 @@ var byLanguage = {
     },
     "el": {
         "Account preview": "Προεπισκόπηση λογαριασμού",
+        "A recommended condition is not satisfied. You can continue the installation.": "Μια συνιστώμενη προϋπόθεση δεν πληρούται. Μπορείτε να συνεχίσετε την εγκατάσταση.",
         "A required condition is not satisfied. Review the items below before continuing.": "Μια απαιτούμενη προϋπόθεση δεν πληρούται. Ελέγξτε τα παρακάτω στοιχεία πριν συνεχίσετε.",
         "BigLinux has been installed on your computer.": "Το BigLinux εγκαταστάθηκε στον υπολογιστή σας.",
         "BigLinux logo surrounded by slowly moving rings": "Λογότυπο BigLinux περιτριγυρισμένο από δακτυλίους που κινούνται αργά",
@@ -275,6 +281,7 @@ var byLanguage = {
     },
     "es": {
         "Account preview": "Vista previa de la cuenta",
+        "A recommended condition is not satisfied. You can continue the installation.": "No se cumple una condición recomendada. Puede continuar con la instalación.",
         "A required condition is not satisfied. Review the items below before continuing.": "No se cumple una condición necesaria. Revise los elementos siguientes antes de continuar.",
         "BigLinux has been installed on your computer.": "BigLinux se ha instalado en su equipo.",
         "BigLinux logo surrounded by slowly moving rings": "Logotipo de BigLinux rodeado de anillos en movimiento lento",
@@ -320,6 +327,7 @@ var byLanguage = {
     },
     "et": {
         "Account preview": "Konto eelvaade",
+        "A recommended condition is not satisfied. You can continue the installation.": "Soovitatav tingimus pole täidetud. Võid paigaldamist jätkata.",
         "A required condition is not satisfied. Review the items below before continuing.": "Nõutav tingimus pole täidetud. Vaata allolevad punktid üle, enne kui jätkad.",
         "BigLinux has been installed on your computer.": "BigLinux on sinu arvutisse paigaldatud.",
         "BigLinux logo surrounded by slowly moving rings": "BigLinuxi logo aeglaselt liikuvate rõngaste ümbritsetuna",
@@ -365,6 +373,7 @@ var byLanguage = {
     },
     "fi": {
         "Account preview": "Tilin esikatselu",
+        "A recommended condition is not satisfied. You can continue the installation.": "Suositeltu ehto ei täyty. Voit jatkaa asennusta.",
         "A required condition is not satisfied. Review the items below before continuing.": "Vaadittu ehto ei täyty. Käy alla olevat kohdat läpi ennen jatkamista.",
         "BigLinux has been installed on your computer.": "BigLinux on asennettu tietokoneellesi.",
         "BigLinux logo surrounded by slowly moving rings": "BigLinuxin logo hitaasti liikkuvien renkaiden ympäröimänä",
@@ -410,6 +419,7 @@ var byLanguage = {
     },
     "fr": {
         "Account preview": "Aperçu du compte",
+        "A recommended condition is not satisfied. You can continue the installation.": "Une condition recommandée n'est pas remplie. Vous pouvez poursuivre l'installation.",
         "A required condition is not satisfied. Review the items below before continuing.": "Une condition requise n'est pas remplie. Vérifiez les éléments ci-dessous avant de continuer.",
         "BigLinux has been installed on your computer.": "BigLinux a été installé sur votre ordinateur.",
         "BigLinux logo surrounded by slowly moving rings": "Logo BigLinux entouré d'anneaux en mouvement lent",
@@ -455,6 +465,7 @@ var byLanguage = {
     },
     "he": {
         "Account preview": "תצוגה מקדימה של החשבון",
+        "A recommended condition is not satisfied. You can continue the installation.": "תנאי מומלץ אינו מתקיים. ניתן להמשיך בהתקנה.",
         "A required condition is not satisfied. Review the items below before continuing.": "תנאי נדרש אינו מתקיים. בדוק את הפריטים שלהלן לפני שתמשיך.",
         "BigLinux has been installed on your computer.": "BigLinux הותקן במחשב שלך.",
         "BigLinux logo surrounded by slowly moving rings": "הלוגו של BigLinux מוקף בטבעות שנעות לאט",
@@ -500,6 +511,7 @@ var byLanguage = {
     },
     "hr": {
         "Account preview": "Pregled računa",
+        "A recommended condition is not satisfied. You can continue the installation.": "Preporučeni uvjet nije ispunjen. Možete nastaviti s instalacijom.",
         "A required condition is not satisfied. Review the items below before continuing.": "Potreban uvjet nije ispunjen. Pregledajte stavke u nastavku prije nego što nastavite.",
         "BigLinux has been installed on your computer.": "BigLinux je instaliran na vaše računalo.",
         "BigLinux logo surrounded by slowly moving rings": "Logotip BigLinux okružen prstenovima koji se polako kreću",
@@ -545,6 +557,7 @@ var byLanguage = {
     },
     "hu": {
         "Account preview": "A fiók előnézete",
+        "A recommended condition is not satisfied. You can continue the installation.": "Egy ajánlott feltétel nem teljesül. A telepítés folytatható.",
         "A required condition is not satisfied. Review the items below before continuing.": "Egy szükséges feltétel nem teljesül. Tekintse át az alábbi tételeket a folytatás előtt.",
         "BigLinux has been installed on your computer.": "A BigLinux telepítve lett a számítógépére.",
         "BigLinux logo surrounded by slowly moving rings": "A BigLinux logója lassan mozgó gyűrűkkel körülvéve",
@@ -590,6 +603,7 @@ var byLanguage = {
     },
     "is": {
         "Account preview": "Forskoðun reikningsins",
+        "A recommended condition is not satisfied. You can continue the installation.": "Ráðlagt skilyrði er ekki uppfyllt. Þú getur haldið uppsetningunni áfram.",
         "A required condition is not satisfied. Review the items below before continuing.": "Nauðsynlegt skilyrði er ekki uppfyllt. Farðu yfir atriðin hér að neðan áður en þú heldur áfram.",
         "BigLinux has been installed on your computer.": "BigLinux hefur verið sett upp á tölvunni þinni.",
         "BigLinux logo surrounded by slowly moving rings": "BigLinux-merki umkringt hringjum á hægri hreyfingu",
@@ -635,6 +649,7 @@ var byLanguage = {
     },
     "it": {
         "Account preview": "Anteprima dell'account",
+        "A recommended condition is not satisfied. You can continue the installation.": "Una condizione consigliata non è soddisfatta. Puoi continuare l'installazione.",
         "A required condition is not satisfied. Review the items below before continuing.": "Una condizione necessaria non è soddisfatta. Controlla gli elementi qui sotto prima di continuare.",
         "BigLinux has been installed on your computer.": "BigLinux è stato installato sul tuo computer.",
         "BigLinux logo surrounded by slowly moving rings": "Logo BigLinux circondato da anelli in lento movimento",
@@ -680,6 +695,7 @@ var byLanguage = {
     },
     "ja": {
         "Account preview": "アカウントのプレビュー",
+        "A recommended condition is not satisfied. You can continue the installation.": "推奨される条件が満たされていません。インストールは続行できます。",
         "A required condition is not satisfied. Review the items below before continuing.": "必要な条件が満たされていません。続行する前に以下の項目を確認してください。",
         "BigLinux has been installed on your computer.": "BigLinux がコンピューターにインストールされました。",
         "BigLinux logo surrounded by slowly moving rings": "ゆっくり動くリングに囲まれた BigLinux のロゴ",
@@ -725,6 +741,7 @@ var byLanguage = {
     },
     "ko": {
         "Account preview": "계정 미리 보기",
+        "A recommended condition is not satisfied. You can continue the installation.": "권장 조건이 충족되지 않았습니다. 설치를 계속할 수 있습니다.",
         "A required condition is not satisfied. Review the items below before continuing.": "필요한 조건이 충족되지 않았습니다. 계속하기 전에 아래 항목을 확인하십시오.",
         "BigLinux has been installed on your computer.": "BigLinux가 컴퓨터에 설치되었습니다.",
         "BigLinux logo surrounded by slowly moving rings": "천천히 움직이는 고리로 둘러싸인 BigLinux 로고",
@@ -770,6 +787,7 @@ var byLanguage = {
     },
     "nl": {
         "Account preview": "Voorbeeld van het account",
+        "A recommended condition is not satisfied. You can continue the installation.": "Aan een aanbevolen voorwaarde is niet voldaan. U kunt doorgaan met de installatie.",
         "A required condition is not satisfied. Review the items below before continuing.": "Aan een vereiste voorwaarde is niet voldaan. Controleer de punten hieronder voordat u doorgaat.",
         "BigLinux has been installed on your computer.": "BigLinux is op uw computer geïnstalleerd.",
         "BigLinux logo surrounded by slowly moving rings": "BigLinux-logo omringd door langzaam bewegende ringen",
@@ -815,6 +833,7 @@ var byLanguage = {
     },
     "no": {
         "Account preview": "Forhåndsvisning av kontoen",
+        "A recommended condition is not satisfied. You can continue the installation.": "Et anbefalt vilkår er ikke oppfylt. Du kan fortsette installasjonen.",
         "A required condition is not satisfied. Review the items below before continuing.": "Et nødvendig vilkår er ikke oppfylt. Se gjennom punktene nedenfor før du fortsetter.",
         "BigLinux has been installed on your computer.": "BigLinux er installert på datamaskinen din.",
         "BigLinux logo surrounded by slowly moving rings": "BigLinux-logo omgitt av sakte bevegende ringer",
@@ -860,6 +879,7 @@ var byLanguage = {
     },
     "pl": {
         "Account preview": "Podgląd konta",
+        "A recommended condition is not satisfied. You can continue the installation.": "Zalecany warunek nie jest spełniony. Możesz kontynuować instalację.",
         "A required condition is not satisfied. Review the items below before continuing.": "Wymagany warunek nie jest spełniony. Przejrzyj poniższe pozycje przed kontynuowaniem.",
         "BigLinux has been installed on your computer.": "BigLinux został zainstalowany na Twoim komputerze.",
         "BigLinux logo surrounded by slowly moving rings": "Logo BigLinux otoczone wolno poruszającymi się pierścieniami",
@@ -905,6 +925,7 @@ var byLanguage = {
     },
     "pt": {
         "Account preview": "Prévia da conta",
+        "A recommended condition is not satisfied. You can continue the installation.": "Uma condição recomendada não foi atendida. É possível continuar a instalação.",
         "A required condition is not satisfied. Review the items below before continuing.": "Uma condição obrigatória não foi atendida. Revise os itens abaixo antes de continuar.",
         "BigLinux has been installed on your computer.": "O BigLinux foi instalado no seu computador.",
         "BigLinux logo surrounded by slowly moving rings": "Logo do BigLinux cercado por anéis em movimento lento",
@@ -950,6 +971,7 @@ var byLanguage = {
     },
     "ro": {
         "Account preview": "Previzualizarea contului",
+        "A recommended condition is not satisfied. You can continue the installation.": "O condiție recomandată nu este îndeplinită. Puteți continua instalarea.",
         "A required condition is not satisfied. Review the items below before continuing.": "O condiție necesară nu este îndeplinită. Verificați elementele de mai jos înainte de a continua.",
         "BigLinux has been installed on your computer.": "BigLinux a fost instalat pe computerul dumneavoastră.",
         "BigLinux logo surrounded by slowly moving rings": "Sigla BigLinux înconjurată de inele în mișcare lentă",
@@ -995,6 +1017,7 @@ var byLanguage = {
     },
     "ru": {
         "Account preview": "Предпросмотр учётной записи",
+        "A recommended condition is not satisfied. You can continue the installation.": "Рекомендуемое условие не выполнено. Вы можете продолжить установку.",
         "A required condition is not satisfied. Review the items below before continuing.": "Необходимое условие не выполнено. Проверьте пункты ниже, прежде чем продолжить.",
         "BigLinux has been installed on your computer.": "BigLinux установлен на ваш компьютер.",
         "BigLinux logo surrounded by slowly moving rings": "Логотип BigLinux в окружении медленно движущихся колец",
@@ -1040,6 +1063,7 @@ var byLanguage = {
     },
     "sk": {
         "Account preview": "Náhľad účtu",
+        "A recommended condition is not satisfied. You can continue the installation.": "Odporúčaná podmienka nie je splnená. V inštalácii môžete pokračovať.",
         "A required condition is not satisfied. Review the items below before continuing.": "Požadovaná podmienka nie je splnená. Pred pokračovaním skontrolujte položky nižšie.",
         "BigLinux has been installed on your computer.": "BigLinux bol nainštalovaný do vášho počítača.",
         "BigLinux logo surrounded by slowly moving rings": "Logo BigLinux obklopené pomaly sa pohybujúcimi prstencami",
@@ -1085,6 +1109,7 @@ var byLanguage = {
     },
     "sv": {
         "Account preview": "Förhandsgranskning av kontot",
+        "A recommended condition is not satisfied. You can continue the installation.": "Ett rekommenderat villkor är inte uppfyllt. Du kan fortsätta installationen.",
         "A required condition is not satisfied. Review the items below before continuing.": "Ett nödvändigt villkor är inte uppfyllt. Gå igenom punkterna nedan innan du fortsätter.",
         "BigLinux has been installed on your computer.": "BigLinux har installerats på din dator.",
         "BigLinux logo surrounded by slowly moving rings": "BigLinux-logotyp omgiven av långsamt roterande ringar",
@@ -1130,6 +1155,7 @@ var byLanguage = {
     },
     "tr": {
         "Account preview": "Hesap önizlemesi",
+        "A recommended condition is not satisfied. You can continue the installation.": "Önerilen bir koşul sağlanmıyor. Kuruluma devam edebilirsiniz.",
         "A required condition is not satisfied. Review the items below before continuing.": "Gerekli bir koşul sağlanmıyor. Devam etmeden önce aşağıdaki maddeleri gözden geçirin.",
         "BigLinux has been installed on your computer.": "BigLinux bilgisayarınıza kuruldu.",
         "BigLinux logo surrounded by slowly moving rings": "Yavaşça hareket eden halkalarla çevrili BigLinux logosu",
@@ -1175,6 +1201,7 @@ var byLanguage = {
     },
     "uk": {
         "Account preview": "Попередній перегляд облікового запису",
+        "A recommended condition is not satisfied. You can continue the installation.": "Рекомендовану умову не виконано. Ви можете продовжити встановлення.",
         "A required condition is not satisfied. Review the items below before continuing.": "Необхідну умову не виконано. Перегляньте пункти нижче, перш ніж продовжити.",
         "BigLinux has been installed on your computer.": "BigLinux встановлено на ваш комп'ютер.",
         "BigLinux logo surrounded by slowly moving rings": "Логотип BigLinux в оточенні повільно рухомих кілець",
@@ -1220,6 +1247,7 @@ var byLanguage = {
     },
     "zh": {
         "Account preview": "账户预览",
+        "A recommended condition is not satisfied. You can continue the installation.": "有一项建议条件未满足。您可以继续安装。",
         "A required condition is not satisfied. Review the items below before continuing.": "有一项必要条件未满足。继续之前请检查下面的项目。",
         "BigLinux has been installed on your computer.": "BigLinux 已安装到您的计算机上。",
         "BigLinux logo surrounded by slowly moving rings": "被缓慢转动的圆环环绕的 BigLinux 徽标",
@@ -1265,6 +1293,7 @@ var byLanguage = {
     },
     "zh_tw": {
         "Account preview": "帳戶預覽",
+        "A recommended condition is not satisfied. You can continue the installation.": "有一項建議條件未滿足。您可以繼續安裝。",
         "A required condition is not satisfied. Review the items below before continuing.": "有一項必要條件未滿足。繼續之前請檢查下列項目。",
         "BigLinux has been installed on your computer.": "BigLinux 已安裝到您的電腦上。",
         "BigLinux logo surrounded by slowly moving rings": "被緩慢轉動的圓環環繞的 BigLinux 標誌",
