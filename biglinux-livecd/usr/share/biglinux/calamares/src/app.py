@@ -11,6 +11,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from .infrastructure import open_uri_as_live_user
 from .infrastructure.accessibility import start_orca
 from .infrastructure.i18n import _
 from .window import CalamaresWindow
@@ -126,7 +127,14 @@ class CalamaresApp(Adw.Application):
             "https://github.com/biglinux/biglinux-calamares-config/wiki",
         )
 
+        about_dialog.connect("activate-link", self._on_about_link_activated)
         about_dialog.present(self.window)
+
+    def _on_about_link_activated(self, _dialog, uri):
+        """Open the dialog's links as the live user; its own launcher runs as root."""
+        if not open_uri_as_live_user(uri):
+            self.logger.error("Failed to open %s as the live user", uri)
+        return True
 
     def on_start_orca_action(self, _action, _param):
         """Start ORCA screen reader via Super+Alt+S."""

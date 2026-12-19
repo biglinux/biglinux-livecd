@@ -1279,7 +1279,7 @@ def test_live_user_launch_uses_the_users_home(monkeypatch) -> None:
     monkeypatch.setattr(subprocesses.subprocess, "Popen", FakeProcess)
     monkeypatch.setattr(subprocesses.os, "access", lambda _path, _mode: True)
 
-    assert subprocesses.start_as_live_user(["/usr/bin/xdg-open", "--", "https://x"])
+    assert subprocesses.start_as_live_user(["/usr/bin/xdg-open", "https://x"])
     assert started == [
         [
             "/usr/bin/runuser",
@@ -1290,10 +1290,65 @@ def test_live_user_launch_uses_the_users_home(monkeypatch) -> None:
             "HOME=/home/live",
             "XDG_RUNTIME_DIR=/run/user/1000",
             "/usr/bin/xdg-open",
-            "--",
             "https://x",
         ]
     ]
+
+
+def test_forum_link_opens_for_the_live_user(monkeypatch) -> None:
+    """Guards: regression: xdg-open exits at "--", so the forum never opened."""
+    from src.pages import main_page
+
+    started = []
+    monkeypatch.setattr(
+        subprocesses, "start_as_live_user", lambda argv: started.append(argv) or True
+    )
+    owner = SimpleNamespace(logger=SimpleNamespace(warning=print, error=print))
+    uri = "https://forum.biglinux.com.br/t/1"
+
+    assert main_page.MainPage._on_forum_link_activated(owner, None, uri)
+    # xdg-utils' xdg-open takes exactly one argument and rejects any "-*".
+    assert started == [["/usr/bin/xdg-open", uri]]
+
+
+@pytest.mark.parametrize("uri", ["-x", "file:///etc/shadow", "http://example.com"])
+def test_live_user_opens_only_https_links(monkeypatch, uri) -> None:
+    started = []
+    monkeypatch.setattr(
+        subprocesses, "start_as_live_user", lambda argv: started.append(argv) or True
+    )
+
+    assert not subprocesses.open_uri_as_live_user(uri)
+    assert started == []
+
+
+def test_live_user_program_failure_is_logged(monkeypatch, caplog) -> None:
+    """Guards: regression: a program that exited at once was reported as started."""
+
+    class FailingProcess:
+        def __init__(self, _argv, **_kwargs):
+            pass
+
+        def wait(self):
+            return 1
+
+    class InlineThread:
+        def __init__(self, target, daemon):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    account = SimpleNamespace(pw_name="live", pw_dir="/home/live", pw_uid=1000)
+    monkeypatch.setenv("BIGLINUX_LIVE_USER", "live")
+    monkeypatch.setattr(subprocesses.pwd, "getpwnam", lambda _name: account)
+    monkeypatch.setattr(subprocesses.subprocess, "Popen", FailingProcess)
+    monkeypatch.setattr(subprocesses.threading, "Thread", InlineThread)
+    monkeypatch.setattr(subprocesses.os, "access", lambda _path, _mode: True)
+
+    with caplog.at_level("WARNING"):
+        assert subprocesses.start_as_live_user(["/usr/bin/xdg-open", "https://x"])
+    assert "/usr/bin/xdg-open https://x exited with status 1" in caplog.text
 
 
 @pytest.mark.parametrize("user", [None, "nobody-such-user"])

@@ -25,6 +25,7 @@ from .file_operations import (
 from .i18n import _
 from .subprocesses import (
     get_command_output,
+    open_uri_as_live_user,
     pacman_query_installed,
     pacman_required_by,
     start_as_live_user,
@@ -51,6 +52,7 @@ __all__ = [
     "read_text_file",
     "validate_package_name",
     "get_command_output",
+    "open_uri_as_live_user",
     "pacman_query_installed",
     "pacman_required_by",
     "start_as_live_user",

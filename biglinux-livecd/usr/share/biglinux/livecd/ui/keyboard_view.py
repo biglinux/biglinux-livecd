@@ -180,11 +180,14 @@ class KeyboardView(Adw.Bin):
         except Exception:
             pass
 
+        # The card's min-height is taller than one line of text: the label
+        # fills it so its yalign centers the text on the key.
         label = Gtk.Label(
             label=name,
             wrap=True,
             justify=Gtk.Justification.CENTER,
             max_width_chars=26,
+            vexpand=True,
         )
         label.add_css_class("layout-name")
         box.append(label)

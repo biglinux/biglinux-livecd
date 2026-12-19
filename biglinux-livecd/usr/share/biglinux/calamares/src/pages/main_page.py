@@ -15,7 +15,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, GLib, GObject, Gtk
 
-from ..infrastructure import start_as_live_user
+from ..infrastructure import open_uri_as_live_user
 from ..infrastructure.accessibility import announce, set_label
 from ..infrastructure.i18n import _
 from ..infrastructure.widgets import create_option_card
@@ -86,10 +86,8 @@ class MainPage(Gtk.Box):
             self.logger.warning("Refusing an untrusted external link: %s", uri)
             return True
 
-        if not start_as_live_user(["/usr/bin/xdg-open", "--", uri]):
+        if not open_uri_as_live_user(uri):
             self.logger.error("Failed to open forum link as the live user")
-
-        # Return True to prevent default handler from opening the link as root
         return True
 
     def _create_system_info_bar(self):
