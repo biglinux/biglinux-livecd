@@ -56,6 +56,7 @@ configuration and branding.
 | Module | Purpose |
 |---|---|
 | `btrfs-fix` | Applies the Btrfs layout and mount options the installed system expects |
+| `filesystem-names` | Gives the later jobs the untranslated filesystem names (`btrfs`, `fat32`) that kpmcore 26.12 replaced with translated display names |
 | `grubcfg-fix` | Adjusts the generated GRUB configuration |
 | `luks-pbkdf` | Lowers the Argon2id cost of the volume GRUB unlocks, so the passphrase prompt answers quickly |
 

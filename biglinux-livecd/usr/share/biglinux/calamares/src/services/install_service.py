@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import gettext
 import logging
 import re
 import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..infrastructure import (
@@ -22,6 +24,32 @@ from ..infrastructure import (
     write_text_file,
 )
 from .system_service import SystemService
+
+CALAMARES_PARTITION_MODULE = Path(
+    "/usr/lib/calamares/modules/partition/libcalamares_viewmodule_partition.so"
+)
+KPMCORE_LIBRARY = Path("/usr/lib/libkpmcore.so")
+LOCALE_DIRECTORY = Path("/usr/share/locale")
+
+
+def calamares_btrfs_name() -> str:
+    """Spell Btrfs the way the installed Calamares resolves defaultFileSystemType.
+
+    A Calamares without kpmcore's typeForUntranslatedName matches the setting
+    against kpmcore's display names, which from kpmcore 26.12 on (the release
+    that added untranslatedNameForType) are "Btrfs" translated into the
+    language Calamares inherits from this process; a few kpmcore catalogs do
+    translate it. Its case-insensitive fallback finds the name but loses the
+    type, and the installer then formats the system as ext4.
+    """
+    if b"typeForUntranslatedName" in CALAMARES_PARTITION_MODULE.read_bytes():
+        return "btrfs"
+    if b"untranslatedNameForType" in KPMCORE_LIBRARY.read_bytes():
+        translation = gettext.translation(
+            "kpmcore", localedir=LOCALE_DIRECTORY, fallback=True
+        )
+        return translation.pgettext("@item filesystem name", "Btrfs")
+    return "btrfs"
 
 
 @dataclass
@@ -116,8 +144,9 @@ class InstallService:
         destination = CALAMARES_CONFIGS["partition"]
         if not copy_file_safe(PARTITION_CONF_FILE, destination):
             return False
-        if self._current_config.filesystem_type != "ext4":
-            return True
+        filesystem = self._current_config.filesystem_type
+        if filesystem == "btrfs":
+            filesystem = calamares_btrfs_name()
 
         content = read_text_file(destination)
         setting = 'defaultFileSystemType:  "btrfs"'
@@ -125,7 +154,8 @@ class InstallService:
             self.logger.error("Could not read a valid partition configuration")
             return False
         return write_text_file(
-            content.replace(setting, 'defaultFileSystemType:  "ext4"'), destination
+            content.replace(setting, f'defaultFileSystemType:  "{filesystem}"'),
+            destination,
         )
 
     def _configure_unpack_settings(self) -> bool:

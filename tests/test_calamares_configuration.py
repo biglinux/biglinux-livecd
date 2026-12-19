@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shutil
@@ -651,7 +652,7 @@ def test_custom_jobs_have_mapping_configuration_files() -> None:
     profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
 
     for profile in ("bigcommunity", "biglinux", "xivastudio"):
-        for module in ("grubcfg-fix", "btrfs-fix"):
+        for module in ("grubcfg-fix", "btrfs-fix", "filesystem-names"):
             configuration_file = profiles / profile / "modules" / f"{module}.conf"
             assert yaml.safe_load(configuration_file.read_text(encoding="utf-8")) == {}
 
@@ -938,6 +939,196 @@ def test_partition_template_selects_luks2() -> None:
         (CALAMARES / "data/partition.conf").read_text(encoding="utf-8")
     )
     assert template["luksGeneration"] == "luks2"
+
+
+NOT_BTRFS = (
+    "Erase disk and Replace partition would not format the system as Btrfs, "
+    "which BigLinux snapshots and its subvolume layout need"
+)
+
+
+def test_installer_defaults_to_btrfs() -> None:
+    """Guards: regression: Btrfs is the filesystem every installation starts from."""
+    profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+    configurations = [CALAMARES / "data/partition.conf"]
+    configurations += sorted(profiles.glob("*/modules/partition.conf"))
+
+    for configuration_file in configurations:
+        configuration = yaml.safe_load(configuration_file.read_text(encoding="utf-8"))
+        assert configuration["defaultFileSystemType"] == "btrfs", (
+            f"{NOT_BTRFS}: {configuration_file}"
+        )
+        assert "availableFileSystemTypes" not in configuration, configuration_file
+    assert install_service.InstallationConfig().filesystem_type == "btrfs", NOT_BTRFS
+
+
+def write_kpmcore_catalog(
+    locale_directory: Path, language: str, translations: dict[str, str]
+) -> None:
+    if not shutil.which("msgfmt"):
+        pytest.skip("gettext is not installed")
+    catalog = locale_directory / language / "LC_MESSAGES"
+    catalog.mkdir(parents=True)
+    source = catalog / "kpmcore.po"
+    entries = [
+        'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n',
+        *(
+            f'msgctxt "@item filesystem name"\nmsgid "{name}"\nmsgstr "{shown}"\n'
+            for name, shown in translations.items()
+        ),
+    ]
+    source.write_text("\n".join(entries), encoding="utf-8")
+    subprocess.run(
+        ["msgfmt", "-o", str(catalog / "kpmcore.mo"), str(source)], check=True
+    )
+
+
+# Expected spellings come from Calamares 3.4.2 canonicalFilesystemName() run
+# against kpmcore 26.12: "btrfs" resolves to an unknown type there, so the
+# partition module falls back to ext4, while kpmcore's display name, "Btrfs"
+# or its translation ("бтрфс" in kpmcore's Serbian catalog), resolves to Btrfs.
+@pytest.mark.parametrize(
+    ("partition_module", "kpmcore", "language", "expected"),
+    [
+        (b"FileSystem::typeForName", b"FileSystem::nameForType", "sr", "btrfs"),
+        (b"FileSystem::typeForName", b"untranslatedNameForType", "pt_BR", "Btrfs"),
+        (b"FileSystem::typeForName", b"untranslatedNameForType", "sr", "бтрфс"),
+        (b"typeForUntranslatedName", b"untranslatedNameForType", "sr", "btrfs"),
+    ],
+)
+def test_installer_spells_btrfs_for_calamares(
+    monkeypatch,
+    tmp_path: Path,
+    partition_module: bytes,
+    kpmcore: bytes,
+    language: str,
+    expected: str,
+) -> None:
+    """Guards: regression: kpmcore 26.12 made Calamares 3.4.2 install ext4."""
+    module_file = tmp_path / "libcalamares_viewmodule_partition.so"
+    module_file.write_bytes(b"\x7fELF" + partition_module)
+    kpmcore_file = tmp_path / "libkpmcore.so"
+    kpmcore_file.write_bytes(b"\x7fELF" + kpmcore)
+    write_kpmcore_catalog(tmp_path / "locale", "sr", {"Btrfs": "бтрфс"})
+    output = tmp_path / "partition.conf"
+    monkeypatch.setattr(install_service, "CALAMARES_PARTITION_MODULE", module_file)
+    monkeypatch.setattr(install_service, "KPMCORE_LIBRARY", kpmcore_file)
+    monkeypatch.setattr(install_service, "LOCALE_DIRECTORY", tmp_path / "locale")
+    monkeypatch.setitem(install_service.CALAMARES_CONFIGS, "partition", output)
+    monkeypatch.setenv("LANGUAGE", language)
+
+    service = install_service.InstallService(SimpleNamespace())
+    assert service._configure_partition_settings()
+
+    configuration = yaml.safe_load(output.read_text(encoding="utf-8"))
+    assert configuration["defaultFileSystemType"] == expected, NOT_BTRFS
+    assert configuration["luksGeneration"] == "luks2"
+
+
+def calamares_variant(value):
+    """Copy a value the way Calamares stores what a Python job inserts."""
+    if isinstance(value, dict):
+        return {key: calamares_variant(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [calamares_variant(item) for item in value]
+    if isinstance(value, int) and not -(1 << 63) <= value < 1 << 63:
+        raise OverflowError("Python int too large to convert to C long")
+    return value
+
+
+def load_filesystem_names(monkeypatch, locale_directory: Path, partitions):
+    storage = {"partitions": partitions}
+
+    def insert(key, value) -> None:
+        storage[key] = calamares_variant(value)
+
+    libcalamares = SimpleNamespace(
+        globalstorage=SimpleNamespace(value=storage.get, insert=insert)
+    )
+    monkeypatch.setitem(sys.modules, "libcalamares", libcalamares)
+    module_file = (
+        REPOSITORY
+        / "biglinux-livecd/usr/lib/calamares/modules/filesystem-names/main.py"
+    )
+    specification = importlib.util.spec_from_file_location(
+        "filesystem_names", module_file
+    )
+    assert specification is not None and specification.loader is not None
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    monkeypatch.setattr(module, "LOCALE_DIRECTORY", locale_directory)
+    return module, storage
+
+
+# Recorded names are what kpmcore 26.12 shows (FileSystem::nameForType, and
+# its pt_BR catalog for the translated rows); untranslated names come from
+# FileSystem::untranslatedNameForType. Names older kpmcore records stay.
+@pytest.mark.parametrize(
+    ("recorded", "untranslated"),
+    [
+        ("Btrfs", "btrfs"),
+        ("FAT32", "fat32"),
+        ("Linux swap", "linuxswap"),
+        ("Swap do Linux", "linuxswap"),
+        ("LUKS 2", "luks2"),
+        ("LVM PV", "lvm2 pv"),
+        ("HFS Plus", "hfsplus"),
+        ("ISO 9660", "iso9660"),
+        ("exFAT", "exfat"),
+        ("ext4", "ext4"),
+        ("não formatada", "unformatted"),
+        ("btrfs", "btrfs"),
+        ("linuxswap", "linuxswap"),
+        ("lvm2 pv", "lvm2 pv"),
+        ("unformatted", "unformatted"),
+    ],
+)
+def test_installation_jobs_see_untranslated_filesystems(
+    monkeypatch, tmp_path: Path, recorded: str, untranslated: str
+) -> None:
+    write_kpmcore_catalog(
+        tmp_path,
+        "pt_BR",
+        {"Linux swap": "Swap do Linux", "unformatted": "não formatada"},
+    )
+    partition = {"device": "/dev/vda3", "fs": recorded, "fsName": recorded}
+    module, storage = load_filesystem_names(monkeypatch, tmp_path, [partition])
+
+    module.run()
+    assert storage["partitions"] == [
+        {**partition, "fs": untranslated, "fsName": untranslated}
+    ]
+
+
+def test_filesystem_names_keep_gpt_attribute_bits(monkeypatch, tmp_path: Path) -> None:
+    """Guards: regression: a Windows recovery partition aborted the installation."""
+    # GPT attributes of a Windows recovery partition: required (bit 0) and no
+    # drive letter (bit 63). Calamares reads them back as an unsigned value.
+    attributes = 0x8000000000000001
+    recovery = {"device": "/dev/sda4", "fs": "NTFS", "fsName": "NTFS"}
+    module, storage = load_filesystem_names(
+        monkeypatch, tmp_path, [{**recovery, "partattrs": attributes}]
+    )
+
+    module.run()
+    [stored] = storage["partitions"]
+    assert stored["fs"] == "ntfs"
+    assert stored["partattrs"] % (1 << 64) == attributes
+
+
+def test_filesystem_names_precede_the_jobs_reading_them() -> None:
+    profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+
+    for settings_file in sorted(profiles.glob("*/settings*.conf")):
+        settings = yaml.safe_load(settings_file.read_text(encoding="utf-8"))
+        execution = next(
+            phase["exec"] for phase in settings["sequence"] if "exec" in phase
+        )
+        position = execution.index("filesystem-names")
+        # The partition jobs record the names, and mount is the first job to
+        # compare them.
+        assert execution.index("partition") < position, settings_file
+        assert position < execution.index("mount"), settings_file
 
 
 def check_luks_tuning(profile) -> None:
