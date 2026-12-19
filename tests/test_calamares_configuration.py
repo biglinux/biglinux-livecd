@@ -666,6 +666,72 @@ def test_launcher_accepts_profiles_without_mhwdcfg() -> None:
     assert "[[ -e $temporary_directory/modules/mhwdcfg.conf ]] &&" in launcher
 
 
+@pytest.mark.parametrize(
+    ("connectivity", "answered", "found"),
+    [
+        ("full", True, True),
+        ("none", True, False),
+        ("limited", True, False),
+        ("portal", True, False),
+        ("unknown", False, False),
+        (None, False, False),
+    ],
+)
+def test_internet_check_reads_networkmanager_answer(
+    tmp_path: Path, connectivity: str | None, answered: bool, found: bool
+) -> None:
+    """Guards: regression: the first page waited a minute on a network that drops traffic."""
+    launcher = (REPOSITORY / "biglinux-livecd/usr/bin/calamares-biglinux").read_text(
+        encoding="utf-8"
+    )
+    block = re.search(
+        r"^\tinternet_answer=.*?^\tesac$", launcher, re.DOTALL | re.MULTILINE
+    )
+    assert block is not None
+    profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+    welcome_files = sorted(profiles.glob("*/modules/welcome*.conf"))
+    assert len(welcome_files) == 3
+
+    # Only the tools the block runs and the fake nmcli: the host's own nmcli
+    # must not answer.
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for tool in ("rm", "sed"):
+        path = shutil.which(tool)
+        assert path is not None
+        (commands / tool).symlink_to(path)
+    if connectivity is not None:
+        nmcli = commands / "nmcli"
+        nmcli.write_text(f"#!/bin/sh\necho {connectivity}\n", encoding="utf-8")
+        nmcli.chmod(0o755)
+    state_directory = tmp_path / "state"
+    state_directory.mkdir()
+    internet_answer = state_directory / "internet"
+    for welcome_file in welcome_files:
+        configuration_directory = tmp_path / welcome_file.parents[1].name
+        (configuration_directory / "modules").mkdir(parents=True)
+        copy = configuration_directory / "modules" / welcome_file.name
+        shutil.copyfile(welcome_file, copy)
+        # An answer left by an earlier launch must not outlive this one.
+        internet_answer.write_text("full\n", encoding="utf-8")
+        subprocess.run(
+            ["/usr/bin/bash", "-c", block.group(0)],
+            env={
+                "PATH": str(commands),
+                "calamares_config_directory": str(configuration_directory),
+                "calamares_state_directory": str(state_directory),
+            },
+            check=True,
+        )
+
+        configuration = yaml.safe_load(copy.read_text(encoding="utf-8"))
+        expected = yaml.safe_load(welcome_file.read_text(encoding="utf-8"))
+        if answered:
+            expected["requirements"]["internetCheckUrl"] = f"file://{internet_answer}"
+        assert configuration == expected, welcome_file
+        assert internet_answer.exists() == found, welcome_file
+
+
 def test_profiles_use_supported_password_requirement() -> None:
     profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
     configuration_files = sorted(profiles.glob("*/modules/users.conf"))
