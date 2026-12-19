@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import pwd
 import shutil
 import subprocess
 import threading
 from collections.abc import Sequence
+
+logger = logging.getLogger(__name__)
 
 
 def get_command_output(command: Sequence[str], *, timeout: int = 30) -> str | None:
@@ -95,6 +98,25 @@ def start_as_live_user(command: Sequence[str]) -> bool:
         )
     except OSError:
         return False
-    # Reap the program when it ends instead of leaving a zombie.
-    threading.Thread(target=process.wait, daemon=True).start()
+
+    def reap() -> None:
+        # Its output goes nowhere, so a program that fails is only seen here.
+        status = process.wait()
+        if status != 0:
+            logger.warning("%s exited with status %d", " ".join(command), status)
+
+    threading.Thread(target=reap, daemon=True).start()
     return True
+
+
+def open_uri_as_live_user(uri: str) -> bool:
+    """Open a web page in the live user's browser.
+
+    GTK's own launcher would start the browser as root, which Chromium-based
+    browsers refuse to do."""
+    if not uri.startswith("https://"):
+        logger.warning("Refusing to open a link that is not https: %s", uri)
+        return False
+    # xdg-open refuses "--" as an unknown option; the scheme keeps the URI
+    # from reading as one.
+    return start_as_live_user(["/usr/bin/xdg-open", uri])
