@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import stat
@@ -553,6 +554,53 @@ copy_gnome_app_settings_to_homes "$SOURCE"
     assert result.returncode == 0, result.stderr
     installed = root / "etc/skel/.config/big-appearance/settings.json"
     assert installed.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "settings,expected",
+    [
+        # The live session moved to Minimal after the wizard recorded G-Unity.
+        (
+            "[org/communitybig/layout-switcher/runtime]\nactive-layout='Minimal'\n",
+            {"active_layout": "Minimal"},
+        ),
+        (
+            "[org/communitybig/layout-switcher/runtime]\nactive-layout='Desk UX'\n",
+            {"active_layout": "Desk UX"},
+        ),
+        ("[org/gnome/shell]\nactive-layout='Minimal'\n", {"active_layout": "G-Unity"}),
+        (
+            "[org/communitybig/layout-switcher/runtime]\nactive-layout='a\"b'\n",
+            {"active_layout": "G-Unity"},
+        ),
+        ("", {"active_layout": "G-Unity"}),
+    ],
+)
+def test_installed_layout_record_follows_copied_settings(
+    tmp_path: Path, settings: str, expected: dict[str, str]
+) -> None:
+    root = tmp_path / "target"
+    root.mkdir()
+    state = tmp_path / "settings.json"
+    state.write_text('{"active_layout":"G-Unity"}\n', encoding="utf-8")
+    current = tmp_path / "settings.gnome"
+    current.write_text(settings, encoding="utf-8")
+    result = run_bash(
+        """
+source "$INSTALL_SETUP"
+root_mount=$TARGET_ROOT
+copy_gnome_app_settings_to_homes "$STATE" "$(gnome_settings_layout "$CURRENT")"
+""",
+        environment={
+            "INSTALL_SETUP": str(INSTALL_SETUP),
+            "TARGET_ROOT": str(root),
+            "STATE": str(state),
+            "CURRENT": str(current),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    installed = root / "etc/skel/.config/big-appearance/settings.json"
+    assert json.loads(installed.read_text(encoding="utf-8")) == expected
 
 
 def test_live_state_write_is_atomic_and_rejects_unknown_names(tmp_path: Path) -> None:
