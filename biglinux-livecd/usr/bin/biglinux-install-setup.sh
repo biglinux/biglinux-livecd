@@ -254,11 +254,35 @@ copy_gnome_settings_to_homes() {
 	done
 }
 
+# The settings the installed session loads name the layout its Shell runs. The
+# state file records the wizard's choice, which a later switch in the live
+# session leaves behind.
+gnome_settings_layout() {
+	local settings=$1 layout
+	[[ -f $settings && ! -L $settings ]] || return 0
+	layout=$(awk -F"'" '
+		/^\[/ { runtime = ($0 == "[org/communitybig/layout-switcher/runtime]") }
+		runtime && /^active-layout=/ { print $2; exit }
+	' "$settings")
+	if [[ $layout =~ ^[A-Za-z][A-Za-z\ -]*$ ]]; then
+		printf '%s\n' "$layout"
+	fi
+}
+
+write_gnome_app_settings() {
+	local source=$1 layout=$2 target=$3
+	if [[ -n $layout ]]; then
+		atomic_write_text "$target" 0644 "{\"active_layout\": \"$layout\"}"
+	else
+		copy_live_config "$source" "$target"
+	fi
+}
+
 copy_gnome_app_settings_to_homes() {
-	local source=$1 home_directory user_name settings_directory settings_file user_ids
+	local source=$1 layout=${2:-} home_directory user_name settings_directory settings_file user_ids
 	local user_id group_id resolved_home
-	[[ -f $source && ! -L $source ]] || return 0
-	copy_live_config "$source" "$root_mount/etc/skel/.config/big-appearance/settings.json"
+	[[ -n $layout || (-f $source && ! -L $source) ]] || return 0
+	write_gnome_app_settings "$source" "$layout" "$root_mount/etc/skel/.config/big-appearance/settings.json"
 	for home_directory in "$root_mount"/home/*; do
 		[[ -d $home_directory && ! -L $home_directory ]] || continue
 		resolved_home=$(realpath -e -- "$home_directory") || continue
@@ -272,7 +296,7 @@ copy_gnome_app_settings_to_homes() {
 		settings_directory=$home_directory/.config/big-appearance
 		settings_file=$settings_directory/settings.json
 		ensure_directory "$settings_directory"
-		copy_live_config "$source" "$settings_file"
+		write_gnome_app_settings "$source" "$layout" "$settings_file"
 		chown "$user_id:$group_id" "$home_directory/.config" "$settings_directory" "$settings_file"
 	done
 }
@@ -428,7 +452,7 @@ current_gnome_settings_source() {
 }
 
 main() {
-	local grub_file sddm_state config_directory gnome_settings_source
+	local grub_file sddm_state config_directory gnome_settings_source gnome_layout
 	((EUID == 0)) || die 'this setup must run as root'
 	load_kernel_options || die 'cannot load kernel option parser'
 	root_mount=$(canonical_root_mount "${1:-}")
@@ -446,7 +470,8 @@ main() {
 	copy_live_config "$live_gnome_layout_file" "$config_directory/gnome-layout"
 	gnome_settings_source=$(current_gnome_settings_source /home)
 	copy_gnome_settings_to_homes "$gnome_settings_source"
-	copy_gnome_app_settings_to_homes "$live_gnome_app_settings_file"
+	gnome_layout=$(gnome_settings_layout "$gnome_settings_source")
+	copy_gnome_app_settings_to_homes "$live_gnome_app_settings_file" "$gnome_layout"
 	printf '%s\n' 'BigLinux installation setup completed successfully'
 }
 
