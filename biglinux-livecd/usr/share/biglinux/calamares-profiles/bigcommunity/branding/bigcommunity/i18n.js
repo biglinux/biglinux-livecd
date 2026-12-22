@@ -1922,6 +1922,8 @@ var byLanguage = {
 function translate(source, localeKey) {
     var name = String(localeKey).split("|")[0].toLowerCase().replace("-", "_")
     var language = byLanguage[name] !== undefined ? name : name.split("_")[0]
+    // Both written forms of Norwegian share one catalog.
+    if (language === "nb" || language === "nn") language = "no"
     var catalog = byLanguage[language]
     if (catalog !== undefined && catalog[source] !== undefined) return catalog[source]
     return source

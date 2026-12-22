@@ -1110,6 +1110,9 @@ for (const language of languages) {{
 if (module_.t("Review", "xx_YY|marker") !== "Review") missing.push("fallback broken");
 // Without its own catalog, zh_TW falls back to zh, which is Simplified.
 if (module_.t("Password", "zh_TW|marker") !== "密碼") missing.push("zh_TW: Simplified");
+// The live session offers Norwegian as nb_NO and nn_NO; the catalog is "no".
+for (const name of ["nb_NO", "nn_NO"])
+    if (module_.t("Password", name + "|marker") !== "Passord") missing.push(name + ": English");
 console.log(JSON.stringify(missing));
 """
     result = subprocess.run(
