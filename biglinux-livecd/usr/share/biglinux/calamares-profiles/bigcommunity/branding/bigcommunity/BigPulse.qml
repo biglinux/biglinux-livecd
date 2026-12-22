@@ -17,6 +17,7 @@ Rectangle {
 
     implicitWidth: 826
     implicitHeight: 546
+    focus: true
     color: windowPalette.window
 
     Accessible.role: Accessible.Pane
@@ -90,7 +91,7 @@ Rectangle {
     readonly property real hudY: panelTopMargin + 28 * unit
 
     // ---- State ----
-    property bool slideshowActive: false
+    property bool slideshowActive: true
     property bool playing: false
     property bool gameOver: false
     readonly property bool menu: !playing && !gameOver

@@ -387,9 +387,7 @@ import QtQuick
 Loader {{
     source: {json.dumps(game.as_uri())}
     onLoaded: {{
-        const seen = {{ hidden: !item.needsFrames }};
-        item.onActivate();
-        seen.moving = item.needsFrames;
+        const seen = {{ moving: item.needsFrames }};
         item.processFrame(item.menuMotionSec);
         seen.resting = !item.needsFrames;
         item.tap();
@@ -432,7 +430,6 @@ Loader {{
     seen = re.search(r"seen (\{.*\})", result.stderr)
     assert seen, result.stderr
     assert json.loads(seen[1]) == {
-        "hidden": True,
         "moving": True,
         "resting": True,
         "left": True,
