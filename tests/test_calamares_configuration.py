@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -356,6 +357,92 @@ def test_biglinux_pong_starts_only_when_slideshow_is_activated() -> None:
     assert "gameArea.resetGame()" in pong
     assert "leftScore = 0" in pong
     assert "rightScore = 0" in pong
+
+
+def test_pulse_rests_and_scores_like_android(tmp_path: Path) -> None:
+    """Guards: regression: the unattended start screen drawing without end.
+
+    The run follows the rules of the Android game: a hit is worth one point,
+    whatever its bonus, and the bonuses are paid in orbs.
+    """
+    qml = shutil.which("qml6")
+    if qml is None:
+        pytest.skip("qml6 is not installed")
+
+    game = (
+        REPOSITORY
+        / "biglinux-livecd/usr/share/biglinux/calamares-profiles/bigcommunity"
+        / "branding/bigcommunity/BigPulse.qml"
+    )
+    # Calamares invokes these through the meta-object asking for a QVariant,
+    # which Qt refuses for a function with a declared return type.
+    source = game.read_text(encoding="utf-8")
+    for hook in ("onActivate", "onLeave"):
+        assert f"function {hook}() {{" in source
+
+    probe = tmp_path / "probe.qml"
+    probe.write_text(
+        f"""
+import QtQuick
+Loader {{
+    source: {json.dumps(game.as_uri())}
+    onLoaded: {{
+        const seen = {{ hidden: !item.needsFrames }};
+        item.onActivate();
+        seen.moving = item.needsFrames;
+        item.processFrame(item.menuMotionSec);
+        seen.resting = !item.needsFrames;
+        item.tap();
+        item.onLeave();
+        seen.left = !item.needsFrames;
+        item.onActivate();
+        for (let i = 0; i < 8; ++i) {{
+            item.pointerS = item.targets[item.targetIndex];
+            item.tap();
+        }}
+        seen.score = item.score;
+        seen.shape = item.shapeIndex;
+        seen.multiplier = item.multiplier;
+        seen.paid = item.runOrbs > item.score;
+        item.pointerS = item.targets[0] + item.perimeter / 2;
+        item.tap();
+        seen.over = item.gameOver;
+        seen.best = item.best;
+        console.log("seen", JSON.stringify(seen));
+        Qt.exit(0);
+    }}
+}}
+""",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [qml, str(probe)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "XDG_CONFIG_HOME": str(tmp_path),
+            "QT_QPA_PLATFORM": "offscreen",
+            "QT_FORCE_STDERR_LOGGING": "1",
+        },
+    )
+    seen = re.search(r"seen (\{.*\})", result.stderr)
+    assert seen, result.stderr
+    assert json.loads(seen[1]) == {
+        "hidden": True,
+        "moving": True,
+        "resting": True,
+        "left": True,
+        "score": 8,
+        "shape": 1,
+        "multiplier": 9,
+        "paid": True,
+        "over": True,
+        "best": 8,
+    }
 
 
 def test_biglinux_install_navigation_layout() -> None:
@@ -971,15 +1058,12 @@ def test_branding_catalog_covers_every_string_and_language() -> None:
     if node is None:
         pytest.skip("node is not installed")
 
-    branding = (
-        REPOSITORY
-        / "biglinux-livecd/usr/share/biglinux/calamares-profiles/biglinux"
-        / "branding/biglinux"
-    )
+    profiles = REPOSITORY / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+    branding = profiles / "biglinux/branding/biglinux"
     used = sorted(
         {
             match
-            for source in branding.rglob("*.qml")
+            for source in profiles.glob("*/branding/**/*.qml")
             for match in re.findall(
                 r'tr\("((?:[^"\\]|\\.)+)"\)', source.read_text(encoding="utf-8")
             )
