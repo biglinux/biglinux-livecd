@@ -7,7 +7,7 @@ pkgrel=$(date +%H%M)
 pkgdesc="BigLinux live-session setup and Calamares installer integration"
 arch=('any')
 url="https://github.com/biglinux/biglinux-livecd"
-license=('GPL-3.0-only' 'CC0-1.0')
+license=('GPL-3.0-only' 'CC0-1.0' 'OFL-1.1')
 depends=(
     # The installer's driver step (calamares-profiles shellprocess_drivers.conf)
     'big-driver-manager-cli'
@@ -65,4 +65,7 @@ package() {
         "${pkgdir}/usr/lib/biglinux-livecd" \
         "${pkgdir}/usr/lib/calamares/modules" || return 1
     install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+    # The font of the BigCommunity installer game.
+    install -Dm644 -t "${pkgdir}/usr/share/licenses/${pkgname}" \
+        biglinux-livecd/usr/share/biglinux/calamares-profiles/bigcommunity/branding/bigcommunity/fonts/OFL.txt
 }

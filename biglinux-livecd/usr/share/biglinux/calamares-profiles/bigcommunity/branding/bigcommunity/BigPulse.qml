@@ -2,33 +2,53 @@ pragma ComponentBehavior: Bound
 pragma FunctionSignatureBehavior: Enforced
 
 import QtQuick
-import QtQuick.Shapes
 import QtCore
+import "i18n.js" as I18n
 
-// BigPulse — optimized single-file QML port of the Pulse game.
-// Keeps the original visual style, aligns the hit boundary to the visible
-// target, and avoids per-frame heap churn, hidden work and linear scans.
-// Shape.CurveRenderer makes Qt 6.6 or newer the effective minimum version.
+// The Pulse game from Android (https://pulse.talesam.org), with its look, rules
+// and texts, laid out for the wide page Calamares shows while it installs.
+//
+// Calamares draws QML on the processor. What keeps still is painted once into a
+// Canvas, whose image is then only copied under what moves. A Shape, or a layer,
+// would be drawn again over its whole area on every frame.
 
 Rectangle {
     id: root
 
-    implicitWidth: 700
-    implicitHeight: 700
-    width: Math.max(root.implicitWidth,
-                    root.parent ? root.parent.width : root.implicitWidth)
-    height: Math.max(root.implicitHeight,
-                     root.parent ? root.parent.height : root.implicitHeight)
+    implicitWidth: 826
+    implicitHeight: 546
     focus: true
+    color: windowPalette.window
 
-    gradient: Gradient {
-        GradientStop { position: 0.0; color: root.colBg1 }
-        GradientStop { position: 0.55; color: root.colBg2 }
-        GradientStop { position: 1.0; color: root.colBg1 }
+    Accessible.role: Accessible.Pane
+    Accessible.name: "Pulse"
+    Accessible.description: root.tr("Click, or press T or Space, to play")
+
+    readonly property string localeKey:
+        Qt.locale().name + "|" + qsTr("__biglinux_language_marker__")
+
+    function tr(source: string): string {
+        return I18n.translate(source, root.localeKey);
     }
 
-    // ---- Gameplay constants and shared visual geometry ----
-    readonly property int shapeCount: 5
+    SystemPalette {
+        id: windowPalette
+        colorGroup: SystemPalette.Active
+    }
+
+    FontLoader {
+        id: rubik
+        source: "fonts/Rubik-Bold.ttf"
+    }
+
+    // ---- Rules, the same as on Android ----
+    readonly property int normalZone: 0
+    readonly property int goldZone: 1
+    readonly property int doubleZone: 2
+    readonly property int ghostZone: 3
+    readonly property int shieldZone: 4
+
+    readonly property var shapeSides: [96, 6, 5, 4, 3]
     readonly property int shapeChangeEvery: 8
     readonly property int hitsPerPhase: 40
     readonly property real startLaps: 0.5
@@ -36,1193 +56,784 @@ Rectangle {
     readonly property real lapsGrowth: 1.015
     readonly property real phaseSpeedStep: 1.15
     readonly property real phaseZoneStepDeg: 3.0
+    readonly property int phaseBonusOrbs: 50
     readonly property real zoneStartDeg: 32.0
     readonly property real zoneMinDeg: 13.0
     readonly property real zoneShrinkPerHit: 0.18
+    readonly property real tapGraceSec: 0.035
     readonly property real perfectFraction: 0.28
+    readonly property int maxMultiplier: 9
     readonly property int specialAfter: 8
     readonly property real ghostVisibleSec: 0.6
-    readonly property real zoneGlowStrokeWidth: 34
-    readonly property real zoneCoreStrokeWidth: 16
-    readonly property real pointerBarThickness: 8
-    readonly property real pointerDotSize: 14
-    readonly property int partPool: 48
-    readonly property int feedbackCapacity: 4
 
-    readonly property color colBg1: "#070a18"
-    readonly property color colBg2: "#131a33"
-    readonly property color colRing: "#e6edf3"
+    // The start screen stops moving after this long, leaving the processor to
+    // the installation.
+    readonly property real menuMotionSec: 30
+    readonly property real menuLaps: 0.12
+
+    readonly property color colText: "#e6edf3"
+    readonly property color colDim: "#909ca8"
     readonly property color colAccent: "#00e5ff"
     readonly property color colGold: "#ffc857"
     readonly property color colDouble: "#4ade80"
     readonly property color colGhost: "#b57bff"
     readonly property color colShield: "#7dd3fc"
     readonly property color colMiss: "#ff5570"
-    readonly property color colDim: "#8a93a6"
+
+    // ---- Layout: positions and sizes are in the units of the Android design ----
+    // Lines up with the sidebar panel, which starts 11 pixels down.
+    readonly property int panelTopMargin: 11
+    readonly property int panelRadius: 12
+    readonly property real unit: Math.max(0, Math.min((height - panelTopMargin) / 860,
+                                                      width / 720))
+    readonly property real centerX: width * 0.5
+    readonly property real centerY: panelTopMargin + (menu ? 432 : 380) * unit
+    readonly property real hudY: panelTopMargin + 28 * unit
 
     // ---- State ----
-    property int score: 0
-    property int phase: 1
-    property int best: 0
-    property int bestPhase: 1
-    property real laps: startLaps
-    property real direction: 1
-    property real pointerS: 0
-    property real zoneHalfS: 0
-    property bool shield: false
-    property int perfectStreak: 0
-    property int shapeIdx: 0
+    property bool slideshowActive: true
     property bool playing: false
     property bool gameOver: false
-    property real readyT: 0
-    property real overSinceMs: 0
-    property real flash: 0
-    property real shake: 0
-    property bool initialized: false
-
-    // A maximum of two targets is required by the rules. Scalars avoid the
-    // short-lived JS arrays and object literals previously created each hit.
-    property int targetCount: 0
+    readonly property bool menu: !playing && !gameOver
+    property int score: 0
+    property int best: 0
+    property bool newBest: false
+    property int orbs: 0
+    property int runOrbs: 0
+    property int phase: 1
+    property int perfectStreak: 0
+    readonly property int multiplier: Math.min(1 + perfectStreak, maxMultiplier)
+    property bool shield: false
+    property real laps: startLaps
+    property int direction: 1
+    property int shapeIndex: 0
+    property real pointerS: 0
+    property real zoneHalfS: 0
+    property var targets: []
     property int targetIndex: 0
     property int targetType: 0
-    property real target0Center: 0
-    property real target1Center: 0
     property real ghostRemaining: 0
+    property real menuRemaining: menuMotionSec
+    property real overSinceMs: 0
+    property string missText: ""
+    property real flash: 0
+    property real shake: 0
 
-    readonly property real currentTargetCenter: targetIndex === 0
-                                                        ? target0Center
-                                                        : target1Center
-    // pointerS denotes the marker center. RoundCap extends the bright target
-    // by half its stroke width, so this boundary matches the visible core and
-    // never grows with speed. The translucent outer glow is decorative only.
-    readonly property real hitHalfS: root.zoneHalfS
-                                     + root.zoneCoreStrokeWidth * 0.5
-    readonly property bool zoneAVisible: !gameOver
-                                             && zoneAPoints.length > 0
-                                             && (targetType !== 3 || ghostRemaining > 0)
-    readonly property bool zoneBVisible: !gameOver && zoneBPoints.length > 0
-    readonly property bool needsFrames: initialized && (!gameOver
-                                            || activeParticleCount > 0
-                                            || feedbackCount > 0
+    readonly property bool needsFrames: slideshowActive
+                                        && (playing
+                                            || (menu && menuRemaining > 0)
+                                            || burstRemaining > 0
+                                            || feedback.opacity > 0
                                             || flash > 0
                                             || shake > 0)
 
     Settings {
         category: "BigPulse"
-        property alias savedBest: root.best
-        property alias savedBestPhase: root.bestPhase
+        property alias best: root.best
+        property alias orbs: root.orbs
     }
 
-    // ---- Regular-polygon path ----
-    // All sides of a regular polygon have equal length. Segment lookup is O(1)
-    // instead of scanning up to 96 cumulative lengths on every rendered frame.
-    property int sideCount: 0
-    property real segmentLength: 1
-    property real inverseSegmentLength: 1
+    // ---- Regular polygon walked along its perimeter ----
+    property var vertices: []
+    property real sideLength: 1
     property real perimeter: 1
-    property var vertexX: []
-    property var vertexY: []
-    property var segmentAngles: []
-    property var outlinePoints: []
-    property var echo1Points: []
-    property var echo2Points: []
-    property var zoneAPoints: []
-    property var zoneBPoints: []
-    property string starPath: ""
-
-    property color zoneAColor: colAccent
-    readonly property color zoneBColor: colDouble
-    property real zoneAAlpha: 1
-
-    readonly property real centerX: root.width * 0.5
-    readonly property real centerY: root.height * 0.5 + 10
-    readonly property real gameRadius: Math.min(root.width, root.height) * 0.30
 
     function positiveModulo(value: real, modulus: real): real {
         return ((value % modulus) + modulus) % modulus;
     }
 
-    function sidesForShape(index: int): int {
-        switch (index) {
-        case 0: return 96;
-        case 1: return 6;
-        case 2: return 5;
-        case 3: return 4;
-        default: return 3;
+    function polygon(sides: int, radius: real): var {
+        const points = [];
+        for (let i = 0; i < sides; ++i) {
+            const angle = -Math.PI * 0.5 + i / sides * Math.PI * 2;
+            points.push(Qt.point(root.centerX + Math.cos(angle) * radius,
+                                 root.centerY + Math.sin(angle) * radius));
         }
+        return points;
     }
 
-    function colorForTarget(type: int): color {
+    // Positions along the path keep their share of it, so that neither a new
+    // shape nor a new window size makes the marker jump.
+    function buildPath(): void {
+        // A page not laid out yet has no size, and the shares would be lost.
+        if (root.unit === 0)
+            return;
+        const previous = root.perimeter;
+        const points = root.polygon(root.menu ? 6 : root.shapeSides[root.shapeIndex],
+                                    (root.menu ? 250 : 260) * root.unit);
+        root.vertices = points;
+        root.sideLength = Math.hypot(points[1].x - points[0].x,
+                                     points[1].y - points[0].y);
+        root.perimeter = root.sideLength * points.length;
+        const ratio = root.perimeter / previous;
+        root.pointerS *= ratio;
+        root.targets = root.targets.map(center => center * ratio);
+        root.updateZoneSize();
+        shapeCanvas.requestPaint();
+        flashCanvas.requestPaint();
+        zoneCanvas.requestPaint();
+        root.placePointer();
+    }
+
+    function pointAt(position: real): point {
+        const along = root.positiveModulo(position, root.perimeter)
+                      / root.sideLength;
+        const side = Math.min(Math.floor(along), root.vertices.length - 1);
+        const from = root.vertices[side];
+        const to = root.vertices[(side + 1) % root.vertices.length];
+        return Qt.point(from.x + (to.x - from.x) * (along - side),
+                        from.y + (to.y - from.y) * (along - side));
+    }
+
+    function distanceOnPath(a: real, b: real): real {
+        const distance = root.positiveModulo(a - b, root.perimeter);
+        return Math.min(distance, root.perimeter - distance);
+    }
+
+    function placePointer(): void {
+        const side = Math.min(Math.floor(root.positiveModulo(root.pointerS,
+                                                             root.perimeter)
+                                         / root.sideLength),
+                              root.vertices.length - 1);
+        const from = root.vertices[side];
+        const to = root.vertices[(side + 1) % root.vertices.length];
+        const position = root.pointAt(root.pointerS);
+        pointer.x = position.x;
+        pointer.y = position.y;
+        pointer.rotation = Math.atan2(to.y - from.y, to.x - from.x)
+                           * 180 / Math.PI;
+    }
+
+    function traceShape(context: var, points: var): void {
+        context.beginPath();
+        for (const point of points)
+            context.lineTo(point.x, point.y);
+        context.closePath();
+        context.lineJoin = "round";
+    }
+
+    // Real polygon corners are part of the path, so a zone never cuts one.
+    function traceZone(context: var, center: real, half: real): void {
+        const end = center + half;
+        let position = center - half;
+        context.beginPath();
+        while (position < end) {
+            const point = root.pointAt(position);
+            context.lineTo(point.x, point.y);
+            position = (Math.floor(position / root.sideLength + 0.000001) + 1)
+                       * root.sideLength;
+        }
+        const last = root.pointAt(end);
+        context.lineTo(last.x, last.y);
+        context.lineJoin = "round";
+    }
+
+    // ---- Targets ----
+    function zoneColor(type: int): color {
         switch (type) {
-        case 1: return root.colGold;
-        case 2: return root.colDouble;
-        case 3: return root.colGhost;
-        case 4: return root.colShield;
+        case root.goldZone: return root.colGold;
+        case root.doubleZone: return root.colDouble;
+        case root.ghostZone: return root.colGhost;
+        case root.shieldZone: return root.colShield;
         default: return root.colAccent;
         }
     }
 
-    function buildShape(index: int): void {
-        const sides = root.sidesForShape(index);
-        const xs = [];
-        const ys = [];
-        const angles = [];
-        const outline = [];
-        const echo1 = [];
-        const echo2 = [];
-        const centerX = root.centerX;
-        const centerY = root.centerY;
-        const radius = root.gameRadius;
-
-        for (let i = 0; i < sides; ++i) {
-            const angle = -Math.PI * 0.5 + i / sides * Math.PI * 2;
-            xs.push(centerX + Math.cos(angle) * radius);
-            ys.push(centerY + Math.sin(angle) * radius);
+    function shapeName(index: int): string {
+        switch (index) {
+        case 0: return root.tr("CIRCLE");
+        case 1: return root.tr("HEXAGON");
+        case 2: return root.tr("PENTAGON");
+        case 3: return root.tr("SQUARE");
+        default: return root.tr("TRIANGLE");
         }
-
-        const dx = xs[1] - xs[0];
-        const dy = ys[1] - ys[0];
-        const length = Math.hypot(dx, dy);
-
-        for (let i = 0; i < sides; ++i) {
-            const next = (i + 1) % sides;
-            angles.push(Math.atan2(ys[next] - ys[i], xs[next] - xs[i])
-                        * 180 / Math.PI + 90);
-            outline.push(Qt.point(xs[i], ys[i]));
-            echo1.push(Qt.point(centerX + (xs[i] - centerX) * 1.18,
-                                centerY + (ys[i] - centerY) * 1.18));
-            echo2.push(Qt.point(centerX + (xs[i] - centerX) * 1.38,
-                                centerY + (ys[i] - centerY) * 1.38));
-        }
-        outline.push(outline[0]);
-        echo1.push(echo1[0]);
-        echo2.push(echo2[0]);
-
-        root.vertexX = xs;
-        root.vertexY = ys;
-        root.segmentAngles = angles;
-        root.outlinePoints = outline;
-        root.echo1Points = echo1;
-        root.echo2Points = echo2;
-        root.sideCount = sides;
-        root.segmentLength = length;
-        root.inverseSegmentLength = 1 / length;
-        root.perimeter = sides * length;
-        root.shapeIdx = index;
-    }
-
-    function pointAt(position: real): point {
-        const perimeterValue = root.perimeter;
-        const inverseLength = root.inverseSegmentLength;
-        const length = root.segmentLength;
-        const sides = root.sideCount;
-        const xs = root.vertexX;
-        const ys = root.vertexY;
-        const wrapped = root.positiveModulo(position, perimeterValue);
-        let segment = Math.floor(wrapped * inverseLength);
-        if (segment >= sides)
-            segment = sides - 1;
-        segment = Math.max(segment, 0);
-        const next = (segment + 1) % sides;
-        const local = (wrapped - segment * length) * inverseLength;
-        return Qt.point(xs[segment] + (xs[next] - xs[segment]) * local,
-                        ys[segment] + (ys[next] - ys[segment]) * local);
-    }
-
-    function distanceOnPath(a: real, b: real): real {
-        const perimeterValue = root.perimeter;
-        const distance = root.positiveModulo(a - b, perimeterValue);
-        return Math.min(distance, perimeterValue - distance);
-    }
-
-    // Use true polygon vertices in the tube path. This needs fewer points than
-    // 21 uniform samples and does not cut polygon corners.
-    function buildZoneSegment(center: real): var {
-        if (!(root.segmentLength > 0) || root.sideCount < 3)
-            return [];
-
-        const length = root.segmentLength;
-        const start = center - root.zoneHalfS;
-        const end = center + root.zoneHalfS;
-        const points = [root.pointAt(start)];
-        const epsilon = length * 0.0000001;
-        let boundary = (Math.floor(start / length) + 1) * length;
-
-        while (boundary < end - epsilon) {
-            points.push(root.pointAt(boundary));
-            boundary += length;
-        }
-
-        const endpoint = root.pointAt(end);
-        const last = points[points.length - 1];
-        if (Math.abs(endpoint.x - last.x) > 0.0001
-                || Math.abs(endpoint.y - last.y) > 0.0001)
-            points.push(endpoint);
-        return points;
-    }
-
-    function updateZoneGeometry(): void {
-        if (root.sideCount < 3 || root.targetCount < 1) {
-            root.zoneAPoints = [];
-            root.zoneBPoints = [];
-            return;
-        }
-
-        root.zoneAPoints = root.buildZoneSegment(root.target0Center);
-        root.zoneBPoints = root.targetCount > 1
-                ? root.buildZoneSegment(root.target1Center) : [];
-        root.zoneAColor = root.colorForTarget(root.targetType);
-        root.zoneAAlpha = root.targetIndex > 0 ? 0.25 : 1;
     }
 
     function updateZoneSize(): void {
-        const hitsInPhase = root.score % root.hitsPerPhase;
-        const start = root.zoneStartDeg
-                      - root.phaseZoneStepDeg * (root.phase - 1);
-        const fraction = Math.max(root.zoneMinDeg,
-                                  start - hitsInPhase * root.zoneShrinkPerHit) / 360;
-        root.zoneHalfS = root.perimeter * fraction * 0.5;
+        const degrees = root.zoneStartDeg
+                        - root.phaseZoneStepDeg * (root.phase - 1)
+                        - (root.score % root.hitsPerPhase) * root.zoneShrinkPerHit;
+        root.zoneHalfS = root.perimeter
+                         * Math.max(root.zoneMinDeg, degrees) / 720;
     }
 
-    function rebuildStars(): void {
-        const commands = [];
-        const widthValue = root.width;
-        const heightValue = root.height;
-        for (let i = 0; i < 60; ++i) {
-            const size = i % 3 === 0 ? 2 : 1;
-            const x = root.positiveModulo(Math.sin(i * 127.1) * 43758.5, 1)
-                      * widthValue;
-            const y = root.positiveModulo(Math.sin(i * 311.7) * 12543.8, 1)
-                      * heightValue;
-            commands.push("M " + x + " " + y
-                          + " h " + size + " v " + size
-                          + " h -" + size + " Z");
-        }
-        root.starPath = commands.join(" ");
-    }
-
-    function rebuildForSize(): void {
-        const oldPerimeter = root.perimeter;
-        const pointerRatio = oldPerimeter > 0 ? root.pointerS / oldPerimeter : 0;
-        const target0Ratio = oldPerimeter > 0 ? root.target0Center / oldPerimeter : 0;
-        const target1Ratio = oldPerimeter > 0 ? root.target1Center / oldPerimeter : 0;
-
-        root.buildShape(root.shapeIdx);
-        root.pointerS = pointerRatio * root.perimeter;
-        root.target0Center = target0Ratio * root.perimeter;
-        root.target1Center = target1Ratio * root.perimeter;
-        root.updateZoneSize();
-        root.updateZoneGeometry();
-        root.rebuildStars();
-        root.updatePointerVisual();
-    }
-
-    Timer {
-        id: geometryUpdateTimer
-        interval: 0
-        repeat: false
-        onTriggered: root.rebuildForSize()
-    }
-
-    onWidthChanged: {
-        if (root.initialized)
-            geometryUpdateTimer.restart();
-    }
-    onHeightChanged: {
-        if (root.initialized)
-            geometryUpdateTimer.restart();
-    }
-    onVisibleChanged: {
-        if (root.visible)
-            root.updatePointerVisual();
-    }
-
-    // ---- Targets and rules ----
     function spawnTargets(): void {
-        root.targetIndex = 0;
-        let kind = 0;
+        let type = root.normalZone;
         if (root.score >= root.specialAfter) {
             const random = Math.random();
             if (random < 0.12)
-                kind = 1;
+                type = root.goldZone;
             else if (random < 0.20 && root.score >= 14)
-                kind = 2;
+                type = root.doubleZone;
             else if (random < 0.28 && root.score >= 22)
-                kind = 3;
+                type = root.ghostZone;
             else if (random < 0.34 && !root.shield && root.score >= 10)
-                kind = 4;
+                type = root.shieldZone;
         }
-
-        const perimeterValue = root.perimeter;
-        const directionValue = root.direction;
-        root.targetType = kind;
-        root.target0Center = root.positiveModulo(
-                    root.pointerS + directionValue
-                    * (0.35 + Math.random() * 0.30) * perimeterValue,
-                    perimeterValue);
-        root.targetCount = kind === 2 ? 2 : 1;
-        if (root.targetCount === 2) {
-            root.target1Center = root.positiveModulo(
-                        root.target0Center + directionValue
-                        * (0.20 + Math.random() * 0.15) * perimeterValue,
-                        perimeterValue);
-        }
-        root.ghostRemaining = kind === 3 ? root.ghostVisibleSec : 0;
-        root.updateZoneGeometry();
+        const ahead = root.direction * root.perimeter;
+        const first = root.pointerS + ahead * (0.35 + Math.random() * 0.30);
+        root.targetIndex = 0;
+        root.targetType = type;
+        root.targets = type === root.doubleZone
+                ? [first, first + ahead * (0.20 + Math.random() * 0.15)]
+                : [first];
+        root.ghostRemaining = type === root.ghostZone ? root.ghostVisibleSec : 0;
+        zoneCanvas.requestPaint();
     }
 
-    // ---- Fixed particle pool; only active particles are visited per frame ----
-    // Long-lived flat arrays avoid per-emission object literals. The active
-    // index buffer is preallocated and compacted in place, and delegate
-    // references are cached so animation frames do not call Repeater.itemAt().
-    property var activeParticleIndices: []
-    property var particleItems: []
-    property var particleVelocityX: []
-    property var particleVelocityY: []
-    property var particleLife: []
-    property var particleTotalLife: []
-    property int activeParticleCount: 0
-    property int partNext: 0
-
-    function initializeParticleState(): void {
-        const active = new Array(root.partPool);
-        const items = new Array(root.partPool);
-        const velocityX = new Array(root.partPool);
-        const velocityY = new Array(root.partPool);
-        const life = new Array(root.partPool);
-        const totalLife = new Array(root.partPool);
-        for (let i = 0; i < root.partPool; ++i) {
-            active[i] = 0;
-            items[i] = particleRepeater.itemAt(i);
-            velocityX[i] = 0;
-            velocityY[i] = 0;
-            life[i] = 0;
-            totalLife[i] = 1;
-        }
-        root.activeParticleIndices = active;
-        root.particleItems = items;
-        root.particleVelocityX = velocityX;
-        root.particleVelocityY = velocityY;
-        root.particleLife = life;
-        root.particleTotalLife = totalLife;
+    // How far from the center a tap still counts: a little past the drawn zone,
+    // by the time a person and a screen take to react.
+    function tolerance(): real {
+        return root.zoneHalfS + root.perimeter * root.laps * root.tapGraceSec;
     }
 
-    function emitParticles(x: real, y: real, particleColor: color,
-                           count: int, minimumSpeed: real, maximumSpeed: real,
-                           lifetime: real): void {
-        const active = root.activeParticleIndices;
-        const items = root.particleItems;
-        const velocityX = root.particleVelocityX;
-        const velocityY = root.particleVelocityY;
-        const life = root.particleLife;
-        const totalLife = root.particleTotalLife;
-        let activeCount = root.activeParticleCount;
+    // ---- Effects ----
+    property var particleVelocities: []
+    property int burstCount: 0
+    property real burstRemaining: 0
+    property real burstSec: 1
 
-        for (let k = 0; k < count; ++k) {
-            const index = root.partNext;
-            root.partNext = (root.partNext + 1) % root.partPool;
-            let particle = items[index];
-            if (!particle) {
-                particle = particleRepeater.itemAt(index);
-                items[index] = particle;
-            }
-            if (!particle)
+    function burst(particleColor: color, count: int, minimumSpeed: real,
+                   maximumSpeed: real, seconds: real): void {
+        const origin = root.pointAt(root.pointerS);
+        const velocities = [];
+        for (let i = 0; i < particles.count; ++i) {
+            const particle = particles.itemAt(i) as Rectangle;
+            particle.visible = i < count;
+            if (i >= count)
                 continue;
-
             const angle = Math.random() * Math.PI * 2;
-            const speed = minimumSpeed + Math.random()
-                          * (maximumSpeed - minimumSpeed);
-            if (life[index] <= 0)
-                active[activeCount++] = index;
-            velocityX[index] = Math.cos(angle) * speed;
-            velocityY[index] = Math.sin(angle) * speed;
-            life[index] = lifetime;
-            totalLife[index] = lifetime;
-            const halfSize = (3 + index % 4) * 0.5;
-            particle.x = x - halfSize;
-            particle.y = y - halfSize;
+            const speed = (minimumSpeed + Math.random()
+                           * (maximumSpeed - minimumSpeed)) * root.unit;
+            velocities.push(Qt.point(Math.cos(angle) * speed,
+                                     Math.sin(angle) * speed));
+            particle.x = origin.x - particle.width * 0.5;
+            particle.y = origin.y - particle.height * 0.5;
             particle.color = particleColor;
-            particle.opacity = 1;
-            particle.visible = true;
         }
-        if (activeCount !== root.activeParticleCount)
-            root.activeParticleCount = activeCount;
+        root.particleVelocities = velocities;
+        root.burstCount = count;
+        root.burstSec = seconds;
+        root.burstRemaining = seconds;
     }
 
-    function burstAtPointer(particleColor: color, count: int,
-                            minimumSpeed: real, maximumSpeed: real,
-                            lifetime: real): void {
-        const position = root.pointAt(root.pointerS);
-        root.emitParticles(position.x, position.y, particleColor, count,
-                           minimumSpeed, maximumSpeed, lifetime);
-    }
-
-    function updateParticles(delta: real): void {
-        let writeIndex = 0;
-        const active = root.activeParticleIndices;
-        const items = root.particleItems;
-        const velocityX = root.particleVelocityX;
-        const velocityY = root.particleVelocityY;
-        const life = root.particleLife;
-        const totalLife = root.particleTotalLife;
-        const activeCount = root.activeParticleCount;
-
-        for (let i = 0; i < activeCount; ++i) {
-            const index = active[i];
-            let particle = items[index];
-            if (!particle) {
-                particle = particleRepeater.itemAt(index);
-                items[index] = particle;
-            }
-            life[index] -= delta;
-            if (life[index] <= 0 || !particle) {
-                life[index] = 0;
-                if (particle) {
-                    particle.opacity = 0;
-                    particle.visible = false;
-                }
-                continue;
-            }
-
-            particle.x += velocityX[index] * delta;
-            particle.y += velocityY[index] * delta;
-            particle.opacity = life[index] / totalLife[index];
-            active[writeIndex++] = index;
+    function moveParticles(delta: real): void {
+        root.burstRemaining = Math.max(root.burstRemaining - delta, 0);
+        const left = root.burstRemaining / root.burstSec;
+        for (let i = 0; i < root.burstCount; ++i) {
+            const particle = particles.itemAt(i);
+            const velocity = root.particleVelocities[i];
+            // They slow down to about three quarters of their speed.
+            const travel = delta * (0.75 + 0.25 * left);
+            particle.x += velocity.x * travel;
+            particle.y += velocity.y * travel;
+            particle.opacity = Math.min(left * 1.9, 1);
+            particle.visible = left > 0;
         }
-        if (writeIndex !== activeCount)
-            root.activeParticleCount = writeIndex;
     }
 
-    function clearParticles(): void {
-        const active = root.activeParticleIndices;
-        const items = root.particleItems;
-        const activeCount = root.activeParticleCount;
-        for (let i = 0; i < activeCount; ++i) {
-            const index = active[i];
-            let particle = items[index];
-            if (!particle) {
-                particle = particleRepeater.itemAt(index);
-                items[index] = particle;
-            }
-            root.particleLife[index] = 0;
-            if (particle) {
-                particle.opacity = 0;
-                particle.visible = false;
-            }
-        }
-        if (activeCount > 0)
-            root.activeParticleCount = 0;
-        root.partNext = 0;
+    function showFeedback(message: string, messageColor: color): void {
+        feedback.text = message;
+        feedback.color = messageColor;
+        feedback.opacity = 1;
     }
 
-    // ---- Fixed feedback pool; no Repeater model replacement per frame ----
-    property var feedbackItems: []
-    property int feedbackCount: 0
-
-    function initializeFeedbackState(): void {
-        const items = new Array(root.feedbackCapacity);
-        for (let i = 0; i < root.feedbackCapacity; ++i)
-            items[i] = feedbackRepeater.itemAt(i);
-        root.feedbackItems = items;
-    }
-
-    function feedbackItem(index: int): var {
-        const items = root.feedbackItems;
-        let item = items[index];
-        if (!item) {
-            item = feedbackRepeater.itemAt(index);
-            items[index] = item;
-        }
-        return item;
-    }
-
-    function copyFeedback(destination: var, source: var): void {
-        destination.message = source.message;
-        destination.messageColor = source.messageColor;
-        destination.remaining = source.remaining;
-    }
-
-    function addFeedback(message: string, messageColor: color): void {
-        let writeIndex = 0;
-        for (let i = 0; i < root.feedbackCapacity; ++i) {
-            const source = root.feedbackItem(i);
-            if (!source || source.remaining <= 0)
-                continue;
-            const destination = root.feedbackItem(writeIndex);
-            if (destination !== source) {
-                root.copyFeedback(destination, source);
-                source.remaining = 0;
-            }
-            ++writeIndex;
-        }
-
-        if (writeIndex >= root.feedbackCapacity) {
-            for (let i = 1; i < root.feedbackCapacity; ++i)
-                root.copyFeedback(root.feedbackItem(i - 1),
-                                  root.feedbackItem(i));
-            writeIndex = root.feedbackCapacity - 1;
-        }
-
-        const slot = root.feedbackItem(writeIndex);
-        if (!slot)
-            return;
-        slot.message = message;
-        slot.messageColor = messageColor;
-        slot.remaining = 1;
-        root.feedbackCount = Math.min(writeIndex + 1, root.feedbackCapacity);
-    }
-
-    function updateFeedbacks(delta: real): void {
-        let count = 0;
-        for (let i = 0; i < root.feedbackCapacity; ++i) {
-            const feedback = root.feedbackItem(i);
-            if (!feedback || feedback.remaining <= 0)
-                continue;
-            feedback.remaining = Math.max(feedback.remaining - delta * 1.1, 0);
-            if (feedback.remaining > 0)
-                ++count;
-        }
-        if (count !== root.feedbackCount)
-            root.feedbackCount = count;
-    }
-
-    function clearFeedbacks(): void {
-        for (let i = 0; i < root.feedbackCapacity; ++i) {
-            const feedback = root.feedbackItem(i);
-            if (feedback)
-                feedback.remaining = 0;
-        }
-        root.feedbackCount = 0;
-    }
-
-    // ---- Run lifecycle ----
-    function resetRun(startPlaying: bool): void {
-        root.clearParticles();
-        root.clearFeedbacks();
+    // ---- A run ----
+    function startRun(): void {
         root.score = 0;
+        root.runOrbs = 0;
         root.phase = 1;
+        root.perfectStreak = 0;
+        root.shield = false;
+        root.newBest = false;
         root.laps = root.startLaps;
         root.direction = 1;
-        root.pointerS = 0;
-        root.perfectStreak = 0;
         root.flash = 0;
         root.shake = 0;
-        root.shield = false;
+        feedback.opacity = 0;
+        root.shapeIndex = 0;
         root.gameOver = false;
-        root.playing = startPlaying;
-        root.readyT = startPlaying ? 1.2 : 0;
-        scene.x = 0;
-        scene.y = 0;
-        root.buildShape(0);
-        root.updateZoneSize();
+        root.playing = true;
+        root.buildPath();
+        root.pointerS = Math.random() * root.perimeter;
         root.spawnTargets();
-        root.updatePointerVisual();
-        if (startPlaying)
-            root.addFeedback("READY...", root.colGold);
+        root.placePointer();
     }
 
     function tap(): void {
-        if (root.gameOver) {
-            if (Date.now() - root.overSinceMs > 700)
-                root.resetRun(true);
-            return;
-        }
-        if (!root.playing) {
-            root.resetRun(true);
-            return;
-        }
-        if (root.readyT > 0)
-            return;
-        root.performTap();
+        if (root.playing)
+            root.hitOrMiss();
+        // A tap meant for the run that just ended does not start another.
+        else if (root.menu || Date.now() - root.overSinceMs > 700)
+            root.startRun();
     }
 
-    function performTap(): void {
+    function hitOrMiss(): void {
         const distance = root.distanceOnPath(root.pointerS,
-                                             root.currentTargetCenter);
-        if (distance > root.hitHalfS) {
-            root.loseOrUseShield();
-            return;
-        }
-
-        if (root.targetIndex < root.targetCount - 1) {
+                                             root.targets[root.targetIndex]);
+        if (distance > root.tolerance()) {
+            const seconds = (distance - root.zoneHalfS)
+                            / (root.perimeter * root.laps);
+            root.lose((seconds < 0.06 ? root.tr("SO CLOSE! %1s OFF")
+                                      : root.tr("MISSED BY %1s"))
+                      .arg(seconds.toFixed(2)));
+        } else if (root.targetIndex < root.targets.length - 1) {
             ++root.targetIndex;
-            root.addFeedback("1/2", root.colDouble);
-            root.burstAtPointer(root.colDouble, 14, 120, 320, 0.5);
-            root.updateZoneGeometry();
-            return;
+            root.burst(root.colAccent, 24, 120, 320, 0.5);
+            root.showFeedback("1/2", root.colDouble);
+            zoneCanvas.requestPaint();
+        } else {
+            root.scoreHit(distance);
         }
-        root.finalizeHit(distance, root.targetType);
     }
 
-    function finalizeHit(distance: real, type: int): void {
-        ++root.score;
+    function scoreHit(distance: real): void {
         const perfect = distance <= root.zoneHalfS * root.perfectFraction;
-        if (perfect) {
-            ++root.perfectStreak;
-            root.addFeedback("PERFECT ×" + Math.min(root.perfectStreak + 1, 9),
-                             root.colGold);
-            root.burstAtPointer(root.colGold, 48, 180, 460, 0.7);
-            root.shake = 7;
-        } else {
-            root.perfectStreak = 0;
-            root.burstAtPointer(type === 1 ? root.colGold : root.colAccent,
-                                24, 120, 320, 0.5);
-        }
-
-        if (type === 1)
-            root.addFeedback("GOLD!", root.colGold);
-        if (type === 4 && !root.shield) {
-            root.shield = true;
-            root.addFeedback("SHIELD!", root.colShield);
-        }
-
+        const golden = root.targetType === root.goldZone;
+        ++root.score;
+        root.perfectStreak = perfect ? root.perfectStreak + 1 : 0;
+        const gain = (1 + Math.floor(Math.random() * 3)) * root.multiplier
+                     * (golden ? 3 : 1);
+        root.runOrbs += gain;
         root.laps = Math.min(root.laps * root.lapsGrowth, root.maxLaps);
         root.direction *= -1;
         root.flash = 1;
 
+        if (perfect) {
+            root.burst(root.colGold, 48, 180, 460, 0.7);
+            root.shake = 7;
+            root.showFeedback(root.tr("PERFECT! ×%1").arg(root.multiplier),
+                              root.colGold);
+        } else {
+            root.burst(root.colAccent, 24, 120, 320, 0.5);
+            if (golden)
+                root.showFeedback("+" + gain + " ◇", root.colGold);
+        }
+
+        if (root.targetType === root.shieldZone) {
+            root.shield = true;
+            root.showFeedback(root.tr("SHIELD"), root.colShield);
+        }
+
+        if (root.score % root.shapeChangeEvery === 0) {
+            root.shapeIndex = (root.shapeIndex + 1) % root.shapeSides.length;
+            root.buildPath();
+            root.showFeedback(root.tr("NEW SHAPE: %1")
+                              .arg(root.shapeName(root.shapeIndex)),
+                              root.colAccent);
+        }
+
         if (root.score % root.hitsPerPhase === 0) {
+            const bonus = root.phaseBonusOrbs * root.phase;
             ++root.phase;
+            root.runOrbs += bonus;
             root.laps = Math.min(root.startLaps
                                  * Math.pow(root.phaseSpeedStep, root.phase - 1),
                                  root.maxLaps);
-            root.addFeedback("PHASE " + root.phase + " !", root.colAccent);
-            root.burstAtPointer(root.colAccent, 48, 180, 460, 0.7);
-            root.shake = 12;
+            root.shake = 10;
+            root.burst(root.colGold, 48, 180, 460, 0.7);
+            root.showFeedback(root.tr("PHASE %1").arg(root.phase)
+                              + "! +" + bonus + " ◇", root.colGold);
         }
 
-        const nextShape = Math.floor(root.score / root.shapeChangeEvery)
-                          % root.shapeCount;
-        if (nextShape !== root.shapeIdx) {
-            const pointerRatio = root.pointerS / root.perimeter;
-            root.buildShape(nextShape);
-            root.pointerS = pointerRatio * root.perimeter;
-        }
         root.updateZoneSize();
         root.spawnTargets();
     }
 
-    function loseOrUseShield(): void {
-        if (root.playing && root.shield) {
+    function lose(reason: string): void {
+        if (root.shield) {
             root.shield = false;
-            root.addFeedback("SHIELD!", root.colShield);
+            root.showFeedback(root.tr("SHIELD"), root.colShield);
             root.spawnTargets();
             return;
         }
-        root.die();
-    }
-
-    function die(): void {
-        if (!root.playing) {
-            root.spawnTargets();
-            return;
-        }
-        root.burstAtPointer(root.colMiss, 32, 150, 400, 0.6);
-        root.playing = false;
-        root.gameOver = true;
-        root.overSinceMs = Date.now();
-        root.shake = 14;
-        if (root.score > root.best)
+        root.missText = reason;
+        root.orbs += root.runOrbs;
+        root.newBest = root.score > root.best;
+        if (root.newBest)
             root.best = root.score;
-        if (root.phase > root.bestPhase)
-            root.bestPhase = root.phase;
+        root.overSinceMs = Date.now();
+        root.gameOver = true;
+        root.playing = false;
     }
 
-    // ---- Vsync-driven loop ----
-    function simulate(delta: real): void {
-        if (root.gameOver)
-            return;
-
-        if (root.readyT > 0) {
-            root.readyT = Math.max(root.readyT - delta, 0);
-            if (root.readyT === 0) {
-                root.addFeedback("GO!", root.colAccent);
-                root.flash = 1;
-            }
-            return;
+    // ---- Frames ----
+    function processFrame(delta: real): void {
+        if (root.menu) {
+            root.menuRemaining -= delta;
+            root.pointerS += root.perimeter * root.menuLaps * delta;
+            root.placePointer();
+        } else if (root.playing) {
+            root.movePointer(delta);
         }
 
-        const perimeterValue = root.perimeter;
-        const travel = perimeterValue * root.laps * delta;
-        const previousPointer = root.pointerS;
-        const targetExit = root.currentTargetCenter
-                           + root.direction * root.hitHalfS;
-        const distanceToExit = root.positiveModulo(
-                    (targetExit - previousPointer) * root.direction,
-                    perimeterValue);
-        // Swept detection catches the exit even if a slow frame jumps across
-        // the complete target. It fires at the visible core trailing edge.
-        const passedTarget = distanceToExit <= travel + 0.0001;
-
-        root.pointerS = root.positiveModulo(
-                    previousPointer + travel * root.direction,
-                    perimeterValue);
-        const distance = root.distanceOnPath(root.pointerS,
-                                             root.currentTargetCenter);
-        const inside = distance <= root.hitHalfS;
-
-        if (!root.playing) {
-            if (inside
-                    && distance < root.zoneHalfS * 0.6
-                    && Math.random() < 0.35) {
-                root.performTap();
-                return;
-            }
-            if (passedTarget)
-                root.spawnTargets();
-        } else if (passedTarget) {
-            root.loseOrUseShield();
-        }
-    }
-
-    function updateEffects(delta: real): void {
         if (root.flash > 0)
             root.flash = Math.max(root.flash - delta * 4, 0);
         if (root.ghostRemaining > 0)
             root.ghostRemaining = Math.max(root.ghostRemaining - delta, 0);
-
+        if (feedback.opacity > 0)
+            feedback.opacity = Math.max(feedback.opacity - delta * 1.6, 0);
+        if (root.burstRemaining > 0)
+            root.moveParticles(delta);
         if (root.shake > 0) {
-            const nextShake = root.shake
-                    * (1 - Math.min(delta * 10, 1));
-            if (nextShake < 0.05) {
-                root.shake = 0;
-                scene.x = 0;
-                scene.y = 0;
-            } else {
-                root.shake = nextShake;
-            }
+            const next = root.shake * (1 - Math.min(delta * 10, 1));
+            root.shake = next > 0.1 ? next : 0;
+            const reach = root.shake * root.unit;
+            scene.x = (Math.random() * 2 - 1) * reach;
+            scene.y = (Math.random() * 2 - 1) * reach;
         }
-
-        if (root.feedbackCount > 0)
-            root.updateFeedbacks(delta);
-        if (root.activeParticleCount > 0)
-            root.updateParticles(delta);
     }
 
-    function updatePointerVisual(): void {
-        const sides = root.sideCount;
-        if (sides < 3 || root.gameOver)
-            return;
-
-        const perimeterValue = root.perimeter;
-        const inverseLength = root.inverseSegmentLength;
-        const length = root.segmentLength;
-        const xs = root.vertexX;
-        const ys = root.vertexY;
-        const wrapped = root.positiveModulo(root.pointerS, perimeterValue);
-        let segment = Math.floor(wrapped * inverseLength);
-        if (segment >= sides)
-            segment = sides - 1;
-        segment = Math.max(segment, 0);
-        const next = (segment + 1) % sides;
-        const local = (wrapped - segment * length) * inverseLength;
-        pointerItem.x = xs[segment] + (xs[next] - xs[segment]) * local;
-        pointerItem.y = ys[segment] + (ys[next] - ys[segment]) * local;
-        pointerItem.rotation = root.segmentAngles[segment];
-    }
-
-    function updateSceneTransform(): void {
-        const shakeValue = root.shake;
-        if (shakeValue > 0) {
-            scene.x = (Math.random() * 2 - 1) * shakeValue;
-            scene.y = (Math.random() * 2 - 1) * shakeValue;
-        }
-        if (!root.gameOver)
-            root.updatePointerVisual();
-    }
-
-    function processFrame(frameDelta: real): void {
-        const delta = Math.min(Math.max(frameDelta, 0), 0.05);
-        root.simulate(delta);
-        root.updateEffects(delta);
-        root.updateSceneTransform();
+    function movePointer(delta: real): void {
+        const travel = root.perimeter * root.laps * delta;
+        const exit = root.targets[root.targetIndex]
+                     + root.direction * root.tolerance();
+        // Measured along the way, so a slow frame cannot jump over the target.
+        const toExit = root.positiveModulo((exit - root.pointerS) * root.direction,
+                                           root.perimeter);
+        root.pointerS = root.positiveModulo(root.pointerS
+                                            + travel * root.direction,
+                                            root.perimeter);
+        root.placePointer();
+        if (toExit <= travel)
+            root.lose(root.tr("PASSED RIGHT THROUGH"));
     }
 
     FrameAnimation {
-        id: frameLoop
-        running: root.visible && root.needsFrames
-        onTriggered: root.processFrame(frameLoop.frameTime)
+        id: frames
+        running: root.visible && root.needsFrames && root.vertices.length > 0
+        onTriggered: root.processFrame(Math.min(frames.frameTime, 0.05))
     }
 
-    Component.onCompleted: {
-        root.initializeParticleState();
-        root.initializeFeedbackState();
-        root.rebuildStars();
-        root.resetRun(false);
-        root.initialized = true;
-        root.forceActiveFocus();
-    }
+    Component.onCompleted: root.buildPath()
 
-    // Space or T both count as a tap, so the game is playable from the
-    // keyboard even when the mouse is busy with the installer.
+    // The page is resized once per dimension; one rebuild serves both.
+    onUnitChanged: Qt.callLater(root.buildPath)
+    onCenterXChanged: Qt.callLater(root.buildPath)
+    onCenterYChanged: Qt.callLater(root.buildPath)
+
+    // ---- Input ----
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Space || event.key === Qt.Key_T) {
-            root.tap();
+            if (!event.isAutoRepeat)
+                root.tap();
             event.accepted = true;
         }
     }
 
-    // Calamares slideshow API 2 calls this when the slideshow becomes
-    // visible. Re-taking focus keeps Space and T working after another
-    // installer page has been on screen.
-    function onActivate(): void {
+    // Calamares slideshow API 2 calls these when the slideshow is shown and left.
+    // It asks for a QVariant back, which a declared return type would refuse.
+    function onActivate() {
+        root.slideshowActive = true;
+        root.menuRemaining = root.menuMotionSec;
         root.forceActiveFocus();
+    }
+
+    function onLeave() {
+        root.slideshowActive = false;
     }
 
     TapHandler {
         id: tapHandler
         gesturePolicy: TapHandler.WithinBounds
         onPressedChanged: {
-            if (tapHandler.pressed)
+            if (tapHandler.pressed) {
+                root.forceActiveFocus();
                 root.tap();
+            }
         }
     }
 
-    // ---- Static stars in one scene-graph path instead of 60 QML Items ----
-    Shape {
+    // ---- Background ----
+    Canvas {
+        id: backgroundCanvas
         anchors.fill: parent
-        ShapePath {
-            strokeWidth: -1
-            fillRule: ShapePath.WindingFill
-            fillColor: Qt.rgba(0.9, 0.93, 0.95, 0.20)
-            PathSvg { path: root.starPath }
+        onPaint: {
+            const context = backgroundCanvas.getContext("2d");
+            const top = root.panelTopMargin;
+            context.reset();
+            const gradient = context.createLinearGradient(0, top, 0, height);
+            gradient.addColorStop(0, "#0b0e14");
+            gradient.addColorStop(0.5, "#0d1117");
+            gradient.addColorStop(1, "#10161f");
+            context.fillStyle = gradient;
+            context.roundedRect(0, top, width, height - top,
+                                root.panelRadius, root.panelRadius);
+            context.fill();
         }
     }
 
-    // ---- Game scene ----
+    // ---- Field ----
+    // As small as what it shows: the flash and the shake repaint all of it.
+    component FieldCanvas: Canvas {
+        id: fieldCanvas
+        readonly property int reach: Math.ceil(310 * root.unit)
+        x: Math.round(root.centerX) - reach
+        y: Math.round(root.centerY) - reach
+        width: reach * 2
+        height: reach * 2
+
+        function clearedContext(): var {
+            const context = fieldCanvas.getContext("2d");
+            context.reset();
+            context.translate(-fieldCanvas.x, -fieldCanvas.y);
+            return context;
+        }
+    }
+
     Item {
         id: scene
         width: parent.width
         height: parent.height
 
-        // One Shape with multiple ShapePaths avoids four independent renderer
-        // objects and their separate preprocessing/synchronization overhead.
-        Shape {
-            anchors.fill: parent
-            preferredRendererType: Shape.CurveRenderer
+        FieldCanvas {
+            id: shapeCanvas
+            // The ring of a shielded run leans toward the color of the shield.
+            readonly property color ringColor: root.shield
+                ? Qt.rgba(0.70, 0.88, 0.97, 0.68)
+                : Qt.alpha(root.colText, root.menu ? 0.14 : 0.35)
+            onRingColorChanged: shapeCanvas.requestPaint()
+            onPaint: {
+                const context = shapeCanvas.clearedContext();
+                if (root.menu) {
+                    root.traceShape(context, root.polygon(6, 300 * root.unit));
+                    context.strokeStyle = Qt.alpha(root.colAccent, 0.06);
+                    context.lineWidth = 2;
+                    context.stroke();
+                }
+                root.traceShape(context, root.vertices);
+                context.strokeStyle = shapeCanvas.ringColor;
+                context.lineWidth = (root.menu ? 6 : 8) * root.unit;
+                context.stroke();
+            }
+        }
 
-            ShapePath {
-                strokeColor: Qt.rgba(0, 0.9, 1, 0.07)
-                strokeWidth: 3
-                fillColor: "transparent"
-                joinStyle: ShapePath.RoundJoin
-                PathPolyline { path: root.echo1Points }
+        FieldCanvas {
+            id: flashCanvas
+            visible: root.flash > 0
+            opacity: root.flash
+            onPaint: {
+                const context = flashCanvas.clearedContext();
+                root.traceShape(context, root.vertices);
+                context.strokeStyle = "white";
+                context.lineWidth = 8 * root.unit;
+                context.stroke();
             }
-            ShapePath {
-                strokeColor: Qt.rgba(0, 0.9, 1, 0.04)
-                strokeWidth: 2
-                fillColor: "transparent"
-                joinStyle: ShapePath.RoundJoin
-                PathPolyline { path: root.echo2Points }
-            }
-            ShapePath {
-                strokeColor: root.shield
-                    ? Qt.rgba(0.70, 0.88, 0.97, 0.45 + root.flash * 0.55)
-                    : Qt.rgba(0.90, 0.93, 0.95, 0.35 + root.flash * 0.65)
-                strokeWidth: 8
-                fillColor: "transparent"
-                joinStyle: ShapePath.RoundJoin
-                PathPolyline { path: root.outlinePoints }
-            }
-            ShapePath {
-                strokeColor: Qt.rgba(root.zoneAColor.r, root.zoneAColor.g,
-                                     root.zoneAColor.b,
-                                     0.28 * root.zoneAAlpha)
-                strokeWidth: root.zoneAVisible ? root.zoneGlowStrokeWidth : -1
-                capStyle: ShapePath.RoundCap
-                fillColor: "transparent"
-                PathPolyline { path: root.zoneAPoints }
-            }
-            ShapePath {
-                strokeColor: Qt.rgba(root.zoneAColor.r, root.zoneAColor.g,
-                                     root.zoneAColor.b, root.zoneAAlpha)
-                strokeWidth: root.zoneAVisible ? root.zoneCoreStrokeWidth : -1
-                capStyle: ShapePath.RoundCap
-                fillColor: "transparent"
-                PathPolyline { path: root.zoneAPoints }
-            }
-            ShapePath {
-                strokeColor: Qt.rgba(root.zoneBColor.r, root.zoneBColor.g,
-                                     root.zoneBColor.b, 0.28)
-                strokeWidth: root.zoneBVisible ? root.zoneGlowStrokeWidth : -1
-                capStyle: ShapePath.RoundCap
-                fillColor: "transparent"
-                PathPolyline { path: root.zoneBPoints }
-            }
-            ShapePath {
-                strokeColor: root.zoneBColor
-                strokeWidth: root.zoneBVisible ? root.zoneCoreStrokeWidth : -1
-                capStyle: ShapePath.RoundCap
-                fillColor: "transparent"
-                PathPolyline { path: root.zoneBPoints }
+        }
+
+        FieldCanvas {
+            id: zoneCanvas
+            visible: root.menu || (root.playing
+                                   && (root.targetType !== root.ghostZone
+                                       || root.ghostRemaining > 0))
+            onPaint: {
+                if (root.vertices.length === 0)
+                    return;
+                const context = zoneCanvas.clearedContext();
+                if (root.menu) {
+                    root.traceZone(context, root.perimeter * 0.125,
+                                   root.perimeter * 0.04);
+                    context.strokeStyle = Qt.alpha(root.colAccent, 0.45);
+                    context.lineWidth = 12 * root.unit;
+                    context.stroke();
+                    return;
+                }
+                const color = root.zoneColor(root.targetType);
+                for (let i = 0; i < root.targets.length; ++i) {
+                    const strength = i < root.targetIndex ? 0.25 : 1;
+                    root.traceZone(context, root.targets[i], root.zoneHalfS);
+                    context.strokeStyle = Qt.alpha(color, 0.28 * strength);
+                    context.lineWidth = 34 * root.unit;
+                    context.stroke();
+                    context.strokeStyle = Qt.alpha(color, strength);
+                    context.lineWidth = 16 * root.unit;
+                    context.stroke();
+                }
             }
         }
 
         Repeater {
-            id: particleRepeater
-            model: root.partPool
+            id: particles
+            model: 48
             delegate: Rectangle {
                 required property int index
-
-                width: 3 + (index % 4)
+                width: (2 + index % 4) * Math.max(root.unit, 0.75)
                 height: width
-                radius: width * 0.5
                 visible: false
-                opacity: 0
             }
         }
 
         Item {
-            id: pointerItem
-            visible: !root.gameOver
+            id: pointer
+            readonly property color tint: root.gameOver ? root.colMiss
+                                                        : root.colText
+            opacity: root.menu ? 0.5 : 1
             Rectangle {
                 anchors.centerIn: parent
-                width: 52
-                height: root.pointerBarThickness
-                radius: height * 0.5
-                color: root.colRing
+                width: (root.menu ? 6 : 8) * root.unit
+                height: (root.menu ? 36 : 52) * root.unit
+                color: pointer.tint
             }
             Rectangle {
                 anchors.centerIn: parent
-                width: root.pointerDotSize
+                width: (root.menu ? 10 : 14) * root.unit
                 height: width
                 radius: width * 0.5
-                color: root.colRing
+                color: pointer.tint
             }
         }
     }
 
-    // ---- HUD ----
-    Text {
-        x: 24
-        y: 18
-        text: "PULSE"
-        textFormat: Text.PlainText
-        color: root.colAccent
-        font.pixelSize: 26
-        font.bold: true
-        font.letterSpacing: 6
+    // Particles and the shake stay inside the panel.
+    Rectangle {
+        width: parent.width
+        height: root.panelTopMargin
+        color: root.color
     }
-    Text {
-        x: 24
-        y: 50
-        text: "best " + root.best
+
+    // ---- Texts ----
+    component GameText: Text {
+        property real size: 28
         textFormat: Text.PlainText
-        color: root.colDim
-        font.pixelSize: 15
-        visible: root.best > 0
+        font.family: rubik.font.family
+        font.weight: Font.Bold
+        font.pixelSize: Math.max(12, Math.round(size * root.unit))
     }
-    Text {
+    // Centered on a height given from the center of the field.
+    component FieldText: GameText {
+        property real offset: 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: root.centerY + offset * root.unit - height * 0.5
+    }
+
+    GameText {
         x: 24
-        y: 72
-        text: "⬡ SHIELD"
-        textFormat: Text.PlainText
+        y: root.hudY - height * 0.5
+        visible: root.shield && root.playing
+        text: root.tr("SHIELD")
         color: root.colShield
-        font.pixelSize: 14
-        font.bold: true
-        visible: root.shield
+        size: 26
     }
-
-    Column {
-        visible: !root.gameOver
+    GameText {
         anchors.horizontalCenter: parent.horizontalCenter
-        y: root.centerY - 46
-        spacing: 0
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: root.score
-            textFormat: Text.PlainText
-            color: Qt.rgba(0.9, 0.93, 0.95, 0.95)
-            font.pixelSize: 64
-            font.bold: true
-            style: Text.Outline
-            styleColor: "#0a0e20"
-        }
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: "PHASE " + root.phase
-            textFormat: Text.PlainText
-            color: root.phase > 1 ? root.colGold : root.colDim
-            font.pixelSize: 17
-            font.letterSpacing: 3
-        }
+        y: root.hudY - height * 0.5
+        visible: !root.menu
+        text: (root.newBest ? root.tr("BEST %1 — NEW!") : root.tr("BEST %1"))
+              .arg(root.best)
+        color: root.colDim
+    }
+    GameText {
+        x: 24
+        y: root.hudY - height * 0.5
+        visible: root.menu
+        text: root.tr("BEST %1").arg(root.best)
+        color: root.colDim
+    }
+    GameText {
+        anchors.right: parent.right
+        anchors.rightMargin: 24
+        y: root.hudY - height * 0.5
+        text: "◇ " + root.orbs + " " + root.tr("ORBS")
+        color: root.colGold
     }
 
-    Column {
+    FieldText {
+        id: feedback
+        offset: -308
+        opacity: 0
+        size: 44
+    }
+    FieldText {
+        visible: !root.menu
+        offset: -15
+        text: root.score
+        color: root.colText
+        size: 120
+    }
+    FieldText {
+        visible: root.playing && root.multiplier > 1
+        offset: 92
+        text: "×" + root.multiplier
+        color: root.colGold
+        size: 46
+    }
+    FieldText {
+        visible: !root.menu && root.phase > 1
+        offset: 146
+        text: root.tr("PHASE %1").arg(root.phase)
+        color: root.colDim
+    }
+
+    // ---- Start screen ----
+    FieldText {
+        visible: root.menu
+        offset: -372
+        text: "PULSE"
+        color: root.colText
+        size: 104
+    }
+    FieldText {
+        visible: root.menu
+        offset: -289
+        text: root.tr("ONE TAP. PERFECT TIMING.")
+        color: root.colDim
+        size: 24
+    }
+    Rectangle {
+        visible: root.menu
         anchors.horizontalCenter: parent.horizontalCenter
-        y: root.centerY - root.gameRadius - 74
-        spacing: 2
-        Repeater {
-            id: feedbackRepeater
-            model: root.feedbackCapacity
-            delegate: Text {
-                required property int index
-                property string message: ""
-                property color messageColor: root.colAccent
-                property real remaining: 0
-
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: remaining > 0
-                text: message
-                textFormat: Text.PlainText
-                color: messageColor
-                opacity: Math.min(remaining, 1)
-                font.pixelSize: 22
-                font.bold: true
-                font.letterSpacing: 2
-            }
+        y: root.centerY - height * 0.5
+        width: Math.max(360 * root.unit, playText.implicitWidth + 40)
+        height: 108 * root.unit
+        radius: 20 * root.unit
+        color: "#161b22"
+        border.color: Qt.alpha(root.colAccent, 0.55)
+        border.width: 1
+        GameText {
+            id: playText
+            anchors.centerIn: parent
+            text: root.tr("PLAY")
+            color: root.colText
+            size: 44
         }
     }
-
-    // Demo-only objects are destroyed once a person starts playing.
-    Loader {
-        active: !root.playing && !root.gameOver
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: root.centerY + root.gameRadius + 40
-        sourceComponent: Component {
-            Rectangle {
-                id: demoButton
-                width: demoText.implicitWidth + 44
-                height: 44
-                radius: 22
-                color: Qt.rgba(0, 0.9, 1, 0.10)
-                border.color: Qt.rgba(0, 0.9, 1, 0.45)
-                border.width: 1
-
-                SequentialAnimation {
-                    running: root.visible
-                    loops: Animation.Infinite
-                    OpacityAnimator {
-                        target: demoButton
-                        from: 0.55
-                        to: 1
-                        duration: 900
-                        easing.type: Easing.InOutSine
-                    }
-                    OpacityAnimator {
-                        target: demoButton
-                        from: 1
-                        to: 0.55
-                        duration: 900
-                        easing.type: Easing.InOutSine
-                    }
-                }
-                Text {
-                    id: demoText
-                    anchors.centerIn: parent
-                    text: "Click, or press T or Space, to play while installing!"
-                    textFormat: Text.PlainText
-                    color: "#dff8ff"
-                    font.pixelSize: 17
-                    font.bold: true
-                }
-            }
-        }
+    FieldText {
+        visible: root.menu
+        offset: 344
+        text: root.tr("Click, or press T or Space, to play")
+        color: root.colText
+        size: 26
     }
 
-    // Game-over objects exist only while needed, reducing normal-play memory.
-    Loader {
-        active: root.gameOver
-        anchors.fill: parent
-        sourceComponent: Component {
-            Rectangle {
-                color: Qt.rgba(0.03, 0.04, 0.10, 0.82)
-                Column {
-                    anchors.centerIn: parent
-                    spacing: 10
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "GAME OVER"
-                        textFormat: Text.PlainText
-                        color: root.colMiss
-                        font.pixelSize: 34
-                        font.bold: true
-                        font.letterSpacing: 6
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: root.score
-                        textFormat: Text.PlainText
-                        color: root.colRing
-                        font.pixelSize: 72
-                        font.bold: true
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "phase " + root.phase + "  ·  best " + root.best
-                        textFormat: Text.PlainText
-                        color: root.colDim
-                        font.pixelSize: 17
-                    }
-                    Item { width: 1; height: 10 }
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: gameLinkColumn.implicitWidth + 56
-                        height: gameLinkColumn.implicitHeight + 30
-                        radius: 14
-                        color: Qt.rgba(1, 0.78, 0.34, 0.10)
-                        border.color: Qt.rgba(1, 0.78, 0.34, 0.55)
-                        border.width: 1
-                        Column {
-                            id: gameLinkColumn
-                            anchors.centerIn: parent
-                            spacing: 4
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: "Take Pulse on your Android"
-                                textFormat: Text.PlainText
-                                color: root.colGold
-                                font.pixelSize: 17
-                                font.bold: true
-                            }
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: "pulse.talesam.org"
-                                textFormat: Text.PlainText
-                                color: "#ffe2a8"
-                                font.pixelSize: 21
-                                font.bold: true
-                                font.letterSpacing: 1
-                            }
-                        }
-                    }
-                    Item { width: 1; height: 6 }
-                    Text {
-                        id: replayText
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "click, or press T or Space, to play again"
-                        textFormat: Text.PlainText
-                        color: root.colDim
-                        font.pixelSize: 15
-                        SequentialAnimation {
-                            running: root.visible
-                            loops: Animation.Infinite
-                            OpacityAnimator {
-                                target: replayText
-                                from: 0.4
-                                to: 1
-                                duration: 800
-                            }
-                            OpacityAnimator {
-                                target: replayText
-                                from: 1
-                                to: 0.4
-                                duration: 800
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    // ---- End of a run ----
+    FieldText {
+        visible: root.gameOver
+        offset: 310
+        text: root.missText
+        color: root.colMiss
+        size: 34
+    }
+    FieldText {
+        visible: root.gameOver
+        offset: 354
+        text: root.tr("+%1 ◇ this run").arg(root.runOrbs)
+        color: root.colGold
+    }
+    FieldText {
+        visible: root.gameOver
+        offset: 398
+        text: root.tr("Click, or press T or Space, to play")
+        color: root.colText
+        size: 26
     }
 
-    Text {
+    GameText {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 12
-        visible: !root.gameOver
-        text: "Full game on Android · pulse.talesam.org"
-        textFormat: Text.PlainText
-        color: Qt.rgba(0.54, 0.58, 0.65, 0.8)
-        font.pixelSize: 14
+        anchors.bottomMargin: 10
+        visible: !root.playing
+        text: root.tr("Full game on Android") + " · pulse.talesam.org"
+        color: root.colDim
+        size: 22
     }
 }
