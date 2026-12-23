@@ -18,7 +18,7 @@ Page {
         palette.text.r, palette.text.g, palette.text.b, 0.68
     )
 
-    // Left by the grub-install shim when the firmware refused the boot entry.
+    // Present when the installed system has no boot entry of its own.
     FolderListModel {
         id: missingBootEntry
 
