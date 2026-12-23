@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# free-efi-variables ROOT: makes room in the firmware's variable store for the
+# boot entry and the Secure Boot key, by moving the crash dumps old Linux
+# kernels left there into ROOT. Our kernel keeps efi_pstore off, so
+# systemd-pstore never sees them. systemd-tmpfiles deletes them from ROOT after
+# 14 days.
+set -euo pipefail
+shopt -s nullglob
+
+root=${1:?usage: free-efi-variables ROOT}
+efivars=${efivars:-/sys/firmware/efi/efivars}
+[[ $root == /?* && -d $root ]] || {
+	printf 'free-efi-variables: not an installation root: %s\n' "$root" >&2
+	exit 1
+}
+[[ -d $efivars ]] || exit 0
+
+# What big-secureboot requires before it enrolls its key. The total is 0 on
+# firmware that does not tell its capacity.
+needed=8192
+space=$(stat --file-system --format='%b %a' -- "$efivars")
+read -r total available <<<"$space"
+((total > 0 && available < needed)) || exit 0
+
+# LINUX_EFI_CRASH_GUID: only the kernel's crash dumps carry it.
+dumps=("$efivars"/dump-type*-cfc8fc79-be2e-4ddc-97f0-9f98bfe298a0)
+printf 'EFI variables: %s bytes available, %s crash dumps\n' "$available" "${#dumps[@]}"
+((${#dumps[@]})) || exit 0
+
+archive=$root/var/lib/systemd/pstore/efi-variables
+if mkdir -p -- "$archive" && chmod 0700 -- "$archive"; then
+	for dump in "${dumps[@]}"; do
+		# cp seeks, which efivarfs refuses.
+		cat -- "$dump" >"$archive/${dump##*/}" ||
+			printf 'free-efi-variables: not archived: %s\n' "${dump##*/}" >&2
+	done
+fi
+rm -f -- "${dumps[@]}"

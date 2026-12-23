@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Calamares' grubInstall, run inside the target. Firmware whose variable store
+# is full or defective refuses the boot entry, which grub-install registers only
+# after it has written every file, so the second run leaves the entry out. The
+# marker makes the installer's last page say it is missing.
+set -euo pipefail
+
+marker=${no_boot_entry_marker:-/run/biglinux-live/calamares/no-boot-entry}
+rm -f -- "$marker"
+
+grub-install "$@" && exit
+status=$?
+[[ " $* " == *' --target='*-efi' '* ]] || exit "$status"
+
+printf '%s\n' 'grub-install failed: trying again without a firmware boot entry' >&2
+grub-install --no-nvram "$@"
+: >"$marker"

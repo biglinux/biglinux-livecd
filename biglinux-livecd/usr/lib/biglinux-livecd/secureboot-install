@@ -16,6 +16,7 @@ die() {
 
 root=${1:?usage: secureboot-install ROOT}
 efivars=${secureboot_efivars:-/sys/firmware/efi/efivars}
+marker=${no_boot_entry_marker:-/run/biglinux-live/calamares/no-boot-entry}
 [[ $root == /?* && -d $root ]] || die "not an installation root: $root"
 
 # Absent on BIOS and on firmware without Secure Boot. Its fifth byte, after
@@ -32,6 +33,14 @@ if ((secure_boot)); then
 	[[ -x $root/usr/bin/big-secureboot ]] ||
 		die "Secure Boot is on, but the image carries no big-secureboot: the installed system would not start"
 	chroot "$root" /usr/bin/big-secureboot enable
+	# The entry that counts is shim's, whatever shims/grub-install found: GRUB's
+	# own does not start with Secure Boot on.
+	status=$(chroot "$root" /usr/bin/big-secureboot status --json)
+	if [[ $status == *'"boot_entry":"yes"'* ]]; then
+		rm -f -- "$marker"
+	else
+		: >"$marker"
+	fi
 elif [[ -x $root/usr/bin/big-secureboot ]]; then
 	# Without its scriptlet, whose "disable" would take out the loaders and the
 	# boot entry of another BigLinux sharing this EFI system partition.
