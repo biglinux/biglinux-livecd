@@ -32,6 +32,9 @@ if ((secure_boot)); then
 	[[ -x $root/usr/bin/big-secureboot ]] ||
 		die "Secure Boot is on, but the image carries no big-secureboot: the installed system would not start"
 	chroot "$root" /usr/bin/big-secureboot enable
+	# It succeeds only with its own boot entry in place, so the one GRUB may
+	# have been refused is not missed.
+	rm -f -- /run/biglinux-live/calamares/no-boot-entry
 elif [[ -x $root/usr/bin/big-secureboot ]]; then
 	# Without its scriptlet, whose "disable" would take out the loaders and the
 	# boot entry of another BigLinux sharing this EFI system partition.

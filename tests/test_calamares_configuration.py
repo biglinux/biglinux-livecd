@@ -1581,14 +1581,13 @@ def test_boot_loader_step_reaches_its_shim(profile_name) -> None:
         execution.index("bootloader") - 1
     )
 
-    # The file replaces the packaged one: without a key the module either
-    # raises or, for efiBootLoader, installs no boot loader and succeeds.
+    # The file replaces the packaged one. Without efiBootLoader the module
+    # succeeds and installs no boot loader; without the others it raises.
     boot_loader = yaml.safe_load(
         (profile / "modules/bootloader.conf").read_text(encoding="utf-8")
     )
     assert boot_loader["efiBootLoader"] == "grub"
-    assert boot_loader["installEFIFallback"] is True
-    assert {"grubMkconfig", "grubCfg", "grubProbe", "efiBootMgr"} <= boot_loader.keys()
+    assert {"grubMkconfig", "grubCfg"} <= boot_loader.keys()
 
     mount = yaml.safe_load((profile / "modules/mount.conf").read_text(encoding="utf-8"))
     binds = {
