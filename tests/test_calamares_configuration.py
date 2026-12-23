@@ -1402,8 +1402,11 @@ DISABLE = "/usr/bin/systemctl disable big-secureboot-status.service"
 REMOVE = "/usr/bin/pacman -Rn --noconfirm --noscriptlet big-secureboot"
 
 
-def run_secureboot_install(tmp_path: Path, state, package: bool):
-    """Run secureboot-install over a fake root; what it ran in the chroot."""
+def run_secureboot_install(tmp_path: Path, state, package: bool, entry: str = "yes"):
+    """Run secureboot-install over a fake root; what it ran in the chroot.
+
+    ENTRY is what big-secureboot reports about its boot entry.
+    """
     root = tmp_path / "root"
     (root / "usr/bin").mkdir(parents=True)
     if package:
@@ -1418,14 +1421,19 @@ def run_secureboot_install(tmp_path: Path, state, package: bool):
     fake = tmp_path / "bin/chroot"
     fake.parent.mkdir()
     fake.write_text(
-        f'#!/bin/bash\nroot=$1\nshift\nprintf "%s\\n" "$*" >>{log}\n',
+        f'#!/bin/bash\nshift\nprintf "%s\\n" "$*" >>{log}\n'
+        f'[[ $2 != status ]] || echo \'{{"loaders":"yes","boot_entry":"{entry}"}}\'\n',
         encoding="utf-8",
     )
     fake.chmod(0o755)
     script = REPOSITORY / "biglinux-livecd/usr/lib/biglinux-livecd/secureboot-install"
     result = subprocess.run(
         [str(script), str(root)],
-        env={"PATH": f"{fake.parent}:/usr/bin", "secureboot_efivars": str(efivars)},
+        env={
+            "PATH": f"{fake.parent}:/usr/bin",
+            "secureboot_efivars": str(efivars),
+            "no_boot_entry_marker": str(tmp_path / "no-boot-entry"),
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -1436,7 +1444,11 @@ def run_secureboot_install(tmp_path: Path, state, package: bool):
 @pytest.mark.parametrize(
     ("state", "package", "expected"),
     [
-        (SECUREBOOT_ON, True, ["/usr/bin/big-secureboot enable"]),
+        (
+            SECUREBOOT_ON,
+            True,
+            ["/usr/bin/big-secureboot enable", "/usr/bin/big-secureboot status --json"],
+        ),
         # Removed without its scriptlet, which would take out the loaders of
         # another BigLinux on the same EFI system partition.
         (SECUREBOOT_OFF, True, [DISABLE, REMOVE]),
@@ -1447,6 +1459,21 @@ def run_secureboot_install(tmp_path: Path, state, package: bool):
 )
 def test_secureboot_follows_the_firmware(tmp_path: Path, state, package, expected):
     assert run_secureboot_install(tmp_path, state, package) == (0, expected)
+
+
+@pytest.mark.parametrize("grub_entry_refused", [True, False])
+@pytest.mark.parametrize(("entry", "missing"), [("yes", False), ("no", True)])
+def test_secureboot_entry_decides_the_warning(
+    tmp_path: Path, grub_entry_refused: bool, entry: str, missing: bool
+):
+    marker = tmp_path / "no-boot-entry"
+    if grub_entry_refused:
+        marker.touch()
+
+    returncode, _ = run_secureboot_install(tmp_path, SECUREBOOT_ON, True, entry)
+
+    assert returncode == 0
+    assert marker.exists() == missing
 
 
 @pytest.mark.parametrize(

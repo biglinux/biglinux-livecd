@@ -57,9 +57,13 @@ keep the installation going:
   `/var/lib/systemd/pstore` in the target.
 - [`shims/grub-install`](biglinux-livecd/usr/lib/biglinux-livecd/shims/grub-install)
   is what `bootloader.conf` runs. When the EFI installation still fails it
-  installs again without the entry, so the computer starts from
-  `EFI/BOOT/BOOTX64.EFI`, and leaves a marker that makes the last page of
-  BigLinux and BigCommunity point to the computer's boot menu.
+  installs again without the entry and leaves a marker that makes the last page
+  of BigLinux and BigCommunity point to the computer's boot menu. The computer
+  starts from `EFI/BOOT/BOOTX64.EFI` when no other entry comes first.
+
+With Secure Boot on, `big-secureboot enable` also goes on without its entry, but
+only with the key enrolled and its chain in `EFI/BOOT`; `secureboot-install`
+then leaves the same marker.
 
 `mount.conf` binds the shim and the marker's directory into the target.
 
