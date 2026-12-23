@@ -3,6 +3,7 @@ import io.calamares.ui 1.0
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
+import Qt.labs.folderlistmodel
 import "i18n.js" as I18n
 
 Page {
@@ -18,6 +19,15 @@ Page {
     readonly property color mutedText: Qt.rgba(
         palette.text.r, palette.text.g, palette.text.b, 0.68
     )
+
+    // Left by the grub-install shim when the firmware refused the boot entry.
+    FolderListModel {
+        id: missingBootEntry
+
+        folder: "file:///run/biglinux-live/calamares"
+        nameFilters: ["no-boot-entry"]
+        showDirs: false
+    }
 
     // Drives the entrance: the badge pops in, then the texts settle.
     property real reveal: 0
@@ -160,6 +170,19 @@ Page {
                 text: root.tr("You may restart into the new system or continue using the live environment.")
                 color: root.mutedText
                 font.pixelSize: 14
+                lineHeight: 1.3
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                Layout.topMargin: 16
+                visible: root.installationSucceeded && missingBootEntry.count > 0
+                text: root.tr("The computer did not save the startup entry. If the new system does not start, open the computer's boot menu and choose the disk it was installed on.")
+                color: root.palette.text
+                font.pixelSize: 14
+                font.weight: Font.Medium
                 lineHeight: 1.3
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap

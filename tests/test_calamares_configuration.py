@@ -1465,6 +1465,143 @@ def test_secureboot_refuses_what_would_not_start(tmp_path: Path, state, package)
     assert ran == []
 
 
+CRASH_DUMP = "dump-type0-1-1-1505029529-C-cfc8fc79-be2e-4ddc-97f0-9f98bfe298a0"
+KEPT_VARIABLES = {
+    "Boot0000-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+    "dump-type0-1-1-1505029529-C-8be4df61-93ca-11d2-aa0d-00e098032b8c",
+    "other-cfc8fc79-be2e-4ddc-97f0-9f98bfe298a0",
+}
+
+
+def free_efi_variables(tmp_path: Path, space: str, efi: bool = True):
+    """Run free-efi-variables on a store whose capacity statfs reports as SPACE."""
+    root = tmp_path / "root"
+    root.mkdir()
+    efivars = tmp_path / "efivars"
+    if efi:
+        efivars.mkdir()
+        for name in {CRASH_DUMP, *KEPT_VARIABLES}:
+            (efivars / name).write_bytes(b"\x07\x00\x00\x00" + name.encode())
+    stat = tmp_path / "bin/stat"
+    stat.parent.mkdir()
+    stat.write_text(f"#!/bin/sh\necho '{space}'\n", encoding="utf-8")
+    stat.chmod(0o755)
+    script = REPOSITORY / "biglinux-livecd/usr/lib/biglinux-livecd/free-efi-variables"
+    subprocess.run(
+        [str(script), str(root)],
+        env={"PATH": f"{stat.parent}:/usr/bin", "efivars": str(efivars)},
+        capture_output=True,
+        check=True,
+    )
+    left = {path.name for path in efivars.iterdir()} if efi else set()
+    return root / "var/lib/systemd/pstore/efi-variables", left
+
+
+def test_full_efi_store_loses_only_crash_dumps(tmp_path: Path) -> None:
+    archive, left = free_efi_variables(tmp_path, "131072 0")
+
+    assert left == KEPT_VARIABLES
+    assert [path.name for path in archive.iterdir()] == [CRASH_DUMP]
+    assert (archive / CRASH_DUMP).read_bytes().endswith(CRASH_DUMP.encode())
+    assert archive.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize(
+    ("space", "efi"),
+    [
+        ("131072 8192", True),
+        # Firmware that does not tell its capacity.
+        ("0 0", True),
+        ("131072 0", False),
+    ],
+)
+def test_efi_store_with_room_is_kept(tmp_path: Path, space: str, efi: bool) -> None:
+    archive, left = free_efi_variables(tmp_path, space, efi)
+
+    assert left == ({CRASH_DUMP, *KEPT_VARIABLES} if efi else set())
+    assert not archive.exists()
+
+
+EFI_INSTALL = ["--target=x86_64-efi", "--efi-directory=/boot/efi", "--force"]
+BIOS_INSTALL = ["--target=i386-pc", "--recheck", "--force", "/dev/sda"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "statuses", "returncode", "runs", "marked"),
+    [
+        (EFI_INSTALL, [0], 0, [EFI_INSTALL], False),
+        (EFI_INSTALL, [1, 0], 0, [EFI_INSTALL, ["--no-nvram", *EFI_INSTALL]], True),
+        (EFI_INSTALL, [1, 3], 3, [EFI_INSTALL, ["--no-nvram", *EFI_INSTALL]], False),
+        (BIOS_INSTALL, [0], 0, [BIOS_INSTALL], False),
+        (BIOS_INSTALL, [4, 0], 4, [BIOS_INSTALL], False),
+    ],
+)
+def test_grub_install_survives_refused_boot_entry(
+    tmp_path: Path, arguments, statuses, returncode, runs, marked
+) -> None:
+    log = tmp_path / "runs"
+    log.touch()
+    marker = tmp_path / "no-boot-entry"
+    # An earlier installation in the same live session.
+    marker.touch()
+    fake = tmp_path / "bin/grub-install"
+    fake.parent.mkdir()
+    fake.write_text(
+        "#!/bin/bash\n"
+        f'printf "%s\\n" "$*" >>{log}\n'
+        f"statuses=({' '.join(map(str, statuses))})\n"
+        f"exit ${{statuses[$(wc -l <{log}) - 1]}}\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    shim = REPOSITORY / "biglinux-livecd/usr/lib/biglinux-livecd/shims/grub-install"
+    result = subprocess.run(
+        [str(shim), *arguments],
+        env={"PATH": f"{fake.parent}:/usr/bin", "no_boot_entry_marker": str(marker)},
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == returncode
+    ran = [line.split() for line in log.read_text(encoding="utf-8").splitlines()]
+    assert ran == runs
+    assert marker.exists() == marked
+
+
+@pytest.mark.parametrize("profile_name", ["bigcommunity", "biglinux", "xivastudio"])
+def test_boot_loader_step_reaches_its_shim(profile_name) -> None:
+    profile = (
+        REPOSITORY
+        / "biglinux-livecd/usr/share/biglinux/calamares-profiles"
+        / profile_name
+    )
+    settings = yaml.safe_load((profile / "settings.conf").read_text(encoding="utf-8"))
+    execution = next(phase["exec"] for phase in settings["sequence"] if "exec" in phase)
+    assert execution.index("shellprocess@efi_variables") == (
+        execution.index("bootloader") - 1
+    )
+
+    # The file replaces the packaged one: without a key the module either
+    # raises or, for efiBootLoader, installs no boot loader and succeeds.
+    boot_loader = yaml.safe_load(
+        (profile / "modules/bootloader.conf").read_text(encoding="utf-8")
+    )
+    assert boot_loader["efiBootLoader"] == "grub"
+    assert boot_loader["installEFIFallback"] is True
+    assert {"grubMkconfig", "grubCfg", "grubProbe", "efiBootMgr"} <= boot_loader.keys()
+
+    mount = yaml.safe_load((profile / "modules/mount.conf").read_text(encoding="utf-8"))
+    binds = {
+        entry["mountPoint"]: entry["device"]
+        for entry in mount["extraMounts"]
+        if entry.get("options") == ["bind"]
+    }
+    directory, _, name = boot_loader["grubInstall"].rpartition("/")
+    shim = REPOSITORY / "biglinux-livecd" / binds[directory].lstrip("/") / name
+    assert os.access(shim, os.X_OK)
+    assert binds["/run/biglinux-live/calamares"] == "/run/biglinux-live/calamares"
+
+
 def test_live_user_launch_uses_the_users_home(monkeypatch) -> None:
     started = []
 

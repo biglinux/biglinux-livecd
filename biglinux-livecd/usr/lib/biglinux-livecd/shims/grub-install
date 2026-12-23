@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Calamares' grubInstall, run inside the target. Firmware whose variable store
+# is full or defective refuses the boot entry, which grub-install registers only
+# after it has written every file. The second run writes the same system without
+# the entry; the firmware then starts it from EFI/BOOT/BOOTX64.EFI, or the
+# person picks the disk, as the installer's last page tells when the marker
+# is there.
+set -euo pipefail
+
+marker=${no_boot_entry_marker:-/run/biglinux-live/calamares/no-boot-entry}
+rm -f -- "$marker"
+
+status=0
+grub-install "$@" || status=$?
+((status)) || exit 0
+[[ " $* " == *' --target='*-efi' '* ]] || exit "$status"
+
+printf '%s\n' 'grub-install failed: trying again without a firmware boot entry' >&2
+grub-install --no-nvram "$@"
+: >"$marker"

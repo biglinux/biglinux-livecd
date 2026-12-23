@@ -47,6 +47,22 @@ not, `enable` asks MokManager for it at the first boot. With Secure Boot off it
 removes `big-secureboot` from the target, without the scriptlet that would take
 out the loaders of another BigLinux on the same EFI system partition.
 
+**Full firmware variable store.** Firmware with no room left refuses the boot
+entry, and `grub-install` then fails after it has written every file. Two steps
+keep the installation going:
+
+- [`free-efi-variables`](biglinux-livecd/usr/lib/biglinux-livecd/free-efi-variables)
+  runs before the boot loader step. With less than 8 KiB available it moves the
+  crash dumps of old Linux kernels, the usual cause, to
+  `/var/lib/systemd/pstore` in the target.
+- [`shims/grub-install`](biglinux-livecd/usr/lib/biglinux-livecd/shims/grub-install)
+  is what `bootloader.conf` runs. When the EFI installation still fails it
+  installs again without the entry, so the computer starts from
+  `EFI/BOOT/BOOTX64.EFI`, and leaves a marker that makes the last page of
+  BigLinux and BigCommunity point to the computer's boot menu.
+
+`mount.conf` binds the shim and the marker's directory into the target.
+
 **Calamares profiles** for the three products built from this base — `biglinux`,
 `bigcommunity` and `xivastudio` — each with its own `settings.conf`, module
 configuration and branding.
